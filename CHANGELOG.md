@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.15rc1 — Mirror OrcaSlicer
+## 2.0.15 — Mirror OrcaSlicer
 
 - Il mirror aggiorna il PA calibrato conservando le modifiche locali negli altri campi. I conflitti permettono di importare il solo PA con backup.
 - Il pannello offre la sincronizzazione immediata e riconosce le basi PLA Basic e SnapSpeed U1 da 0,4 mm anche nei vecchi profili.
