@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+PLA_BASIC_U1 = "Snapmaker PLA Basic @U1"
+PLA_BASIC_U1_04 = f"{PLA_BASIC_U1} 0.4 nozzle"
+
 _SPECIAL_FAST = ("snapspeed", "high speed", "rapid", "hyper")
 _SPECIAL_TRANSLUCENT = ("translucent", "transparent", "clear")
 
@@ -99,6 +102,7 @@ def _exact_alias(profile: str, expected: str) -> bool:
     # the validated logical base remains "... @U1". Treat the 0.4-mm child as
     # the exact local alias; do not accept 0.2/0.6/0.8 as equivalent.
     u1_04_aliases = {
+        PLA_BASIC_U1.casefold(): PLA_BASIC_U1_04.casefold(),
         "snapmaker asa @u1": "snapmaker asa @u1 0.4 nozzle",
         "snapmaker abs @u1": "snapmaker abs @u1 0.4 nozzle",
     }

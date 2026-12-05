@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import SpoolmanInventory
+from .orca_profile_discovery import PLA_BASIC_U1, PLA_BASIC_U1_04
 from .orca_profile import ProfileMaterializationError, build_detached_profile_payload
 
 
@@ -116,7 +117,7 @@ def choose_base(
             return "Snapmaker PLA Translucent @U1 0.4 nozzle"
         if fast:
             return "Snapmaker PLA SnapSpeed @U1"
-        return "Snapmaker PLA Basic @U1"
+        return PLA_BASIC_U1
 
     return None
 
@@ -282,7 +283,9 @@ _U1_ENGINEERING_FALLBACKS = {
 
 def base_profile_path(system_dir: Path, base: str) -> Path:
     candidates = [system_dir / f"{base}.json"]
-    if base == "Snapmaker PLA Silk":
+    if base == PLA_BASIC_U1:
+        candidates.append(system_dir / f"{PLA_BASIC_U1_04}.json")
+    elif base == "Snapmaker PLA Silk":
         candidates.append(system_dir / "Snapmaker PLA Silk @U1.json")
     elif base == "Snapmaker PLA Silk @U1":
         candidates.append(system_dir / "Snapmaker PLA Silk.json")
