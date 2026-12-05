@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.16 — Recupero profili mirror precedenti
+
+- Quando manca lo storico della 2.0.14, si può mantenere il profilo OrcaSlicer e riprendere la sincronizzazione, anche senza un PA importabile. I profili con valori identici vengono riconosciuti automaticamente.
+
 ## 2.0.15 — Mirror OrcaSlicer
 
 - Il mirror aggiorna il PA calibrato conservando le modifiche locali negli altri campi. I conflitti permettono di importare il solo PA con backup.

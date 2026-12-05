@@ -36,6 +36,8 @@ class StandardOrcaMirrorPlan:
 
     merged_json: str | None = None
     can_import_pa: bool = False
+    can_keep_local: bool = False
+    keep_local: bool = False
 
     def to_dict(self) -> dict:
 
@@ -144,6 +146,7 @@ def _load_state(target_dir: Path) -> dict[str, dict[str, str]]:
                 "source_sha256": str(value.get("source_sha256", "")),
                 "target_sha256": str(value.get("target_sha256", "")),
                 "baseline": value.get("baseline", ""),
+                "kept_pa": value.get("kept_pa"),
             }
     return result
 
@@ -290,7 +293,11 @@ def _last_source(record, source_path, source_bytes, target_bytes):
     return None
 
 
-def _merge_profile(baseline, source, target):
+def _pa_settings(profile):
+    return {key: profile[key] for key in _PA_FIELDS if key in profile}
+
+
+def _merge_profile(baseline, source, target, kept_pa=None):
     merged = dict(target)
     # Treat a calibration as a unit: mixing two different models and fallback
     # values would produce a calibration neither slicer actually contained.
@@ -301,7 +308,7 @@ def _merge_profile(baseline, source, target):
                            for profile in (baseline, source, target))
         if new == old or local == new:
             continue
-        if local != old:
+        if local != old and not (group == _PA_FIELDS and _pa_settings(target) == kept_pa):
             return None, group[0] if len(group) == 1 else "Adaptive PA"
         for key in group:
             if key in source:
@@ -315,7 +322,7 @@ def plan_standard_orca_mirror(
     source_dir: Path,
     target_dir: Path,
     profile_name: str,
-    *, import_pa: bool = False,
+    *, import_pa: bool = False, keep_local: bool = False,
 ) -> StandardOrcaMirrorPlan:
     source_dir = source_dir.expanduser().resolve()
     target_dir = target_dir.expanduser().resolve()
@@ -388,7 +395,8 @@ def plan_standard_orca_mirror(
     target_hash = _sha256(target_bytes)
 
     if target_hash == source_hash:
-        action: MirrorAction = "unchanged" if record else "adopt"
+        tracked = record and record.get("baseline") and record["source_sha256"] == source_hash and record["target_sha256"] == target_hash
+        action: MirrorAction = "unchanged" if tracked else "adopt"
         return StandardOrcaMirrorPlan(
             profile_name,
             source_path,
@@ -409,9 +417,9 @@ def plan_standard_orca_mirror(
             "Esiste già un profilo Orca Slicer con lo stesso nome e non è gestito da U1FA",
         )
 
-    def result(action, reason="", merged_json=None, can_import_pa=False):
+    def result(action, reason="", merged_json=None, can_import_pa=False, can_keep_local=False, keep=False):
         return StandardOrcaMirrorPlan(profile_name, source_path, target_path, source_hash,
-                                      target_hash, action, reason, merged_json, can_import_pa)
+                                      target_hash, action, reason, merged_json, can_import_pa, can_keep_local, keep)
 
     if record.get("profile_name") != profile_name:
         return result("blocked", "Identità del profilo mirror cambiata")
@@ -436,9 +444,13 @@ def plan_standard_orca_mirror(
     else:
         baseline = _last_source(record, source_path, source_bytes, target_bytes)
         if baseline is None:
+            if source == target:
+                return result("adopt", "I valori dei due profili coincidono")
+            if keep_local:
+                return result("adopt", "Impostazioni locali di OrcaSlicer conservate", keep=True)
             return result("blocked", "Storico del profilo 2.0.14 insufficiente per unire le modifiche",
-                          can_import_pa=_has_calibrated_pa(source))
-        merged, conflict = _merge_profile(baseline, source, target)
+                          can_import_pa=_has_calibrated_pa(source), can_keep_local=True)
+        merged, conflict = _merge_profile(baseline, source, target, record.get("kept_pa"))
         if merged is None:
             return result("blocked", f"Impostazione modificata in entrambi gli slicer: {conflict}",
                           can_import_pa=_has_calibrated_pa(source))
@@ -575,7 +587,14 @@ def _apply_mirror(plan: StandardOrcaMirrorPlan) -> StandardOrcaMirrorPlan:
             )
 
     final_hash = _sha256(plan.target_path.read_bytes())
+    kept_pa = (state.get(key) or {}).get("kept_pa")
+    if plan.keep_local:
+        kept_pa = _pa_settings(json.loads(plan.target_path.read_bytes()))
+    if kept_pa is not None and (kept_pa == _pa_settings(json.loads(source_bytes))
+                                or kept_pa != _pa_settings(json.loads(plan.target_path.read_bytes()))):
+        kept_pa = None
     state[key] = {
+        "kept_pa": kept_pa,
         "profile_name": plan.profile_name,
         "source_sha256": current_source_hash,
         "target_sha256": final_hash,

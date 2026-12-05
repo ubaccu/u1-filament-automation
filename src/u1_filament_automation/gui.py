@@ -545,7 +545,7 @@ class CalibrationController:
         self._standard_orca_mirror_enabled = True
         return tuple(results)
 
-    def import_conflicting_pa(self, name: str, source_hash: str, target_hash: str) -> None:
+    def resolve_mirror_conflict(self, name: str, source_hash: str, target_hash: str, *, keep_local: bool) -> None:
         with self._lock:
             if self._job.state in ACTIVE_CALIBRATION_STATES:
                 raise GUIError("Attendere la fine della calibrazione in corso")
@@ -557,9 +557,10 @@ class CalibrationController:
             raise GUIError("Abilitare il mirror Orca Slicer")
         try:
             plan = plan_standard_orca_mirror(self.real_orca_dir, self.standard_orca_dir, name)
-            if not plan.can_import_pa or (plan.source_sha256, plan.target_sha256) != (source_hash, target_hash):
+            permitted = plan.can_keep_local if keep_local else plan.can_import_pa
+            if not permitted or (plan.source_sha256, plan.target_sha256) != (source_hash, target_hash):
                 raise GUIError("Il profilo è cambiato. Riapri l’anteprima del mirror.")
-            repair = plan_standard_orca_mirror(self.real_orca_dir, self.standard_orca_dir, name, import_pa=True)
+            repair = plan_standard_orca_mirror(self.real_orca_dir, self.standard_orca_dir, name, import_pa=not keep_local, keep_local=keep_local)
             if (repair.source_sha256, repair.target_sha256) != (source_hash, target_hash):
                 raise GUIError("Il profilo è cambiato. Riapri l’anteprima del mirror.")
             apply_standard_orca_mirror(repair)
@@ -2019,9 +2020,14 @@ def _standard_orca_page(
                 reason += f"<br>{pa_status}"
             except (OSError, ValueError):
                 pass
-        if enabled and plan.can_import_pa:
-            label = _tr(language, "Importa solo il PA da Snapmaker Orca", "Import only PA from Snapmaker Orca")
-            reason += (f'<form method="post" action="/standard-orca/import-pa">'
+        recovery_actions = (
+            (plan.can_import_pa, "import-pa", _tr(language, "Importa solo il PA da Snapmaker Orca", "Import only PA from Snapmaker Orca")),
+            (plan.can_keep_local, "keep-local", _tr(language, "Mantieni il profilo OrcaSlicer e riprendi il mirror", "Keep the OrcaSlicer profile and resume mirroring")),
+        )
+        for permitted, endpoint, label in recovery_actions:
+            if not enabled or not permitted:
+                continue
+            reason += (f'<form method="post" action="/standard-orca/{endpoint}">'
                        f'<input type="hidden" name="token" value="{token}">'
                        f'<input type="hidden" name="profile" value="{html.escape(plan.profile_name, quote=True)}">'
                        f'<input type="hidden" name="source_hash" value="{plan.source_sha256}">'
@@ -2727,14 +2733,14 @@ def _handler(controller: CalibrationController, token: str):
                     self.send_header("Location", "/standard-orca")
                     self.end_headers()
                     return
-                if path in {"/standard-orca/sync", "/standard-orca/import-pa"}:
+                if path in {"/standard-orca/sync", "/standard-orca/import-pa", "/standard-orca/keep-local"}:
                     if not controller.standard_orca_mirror_is_enabled():
                         raise GUIError("Abilitare il mirror Orca Slicer")
                     if path.endswith("/sync"):
                         controller.enable_standard_orca_mirror()
                     else:
-                        controller.import_conflicting_pa(values.get("profile", ""), values.get("source_hash", ""),
-                                                         values.get("target_hash", ""))
+                        controller.resolve_mirror_conflict(values.get("profile", ""), values.get("source_hash", ""),
+                                                           values.get("target_hash", ""), keep_local=path.endswith("/keep-local"))
                     self.send_response(303)
                     self.send_header("Location", "/standard-orca")
                     self.end_headers()

@@ -77,6 +77,47 @@ class MirrorCalibrationTests(unittest.TestCase):
         self.assertEqual(json.loads(self.target.read_bytes()),
                          dict(self.original, **self.pa, filament_max_volumetric_speed=["20"]))
 
+    def test_keep_old_orca_profile_then_receive_new_calibration(self):
+        self.legacy_state()
+        source = dict(self.original, pressure_advance=["0.023"])
+        target = dict(self.original, pressure_advance=["0.035"], filament_max_volumetric_speed=["20"])
+        self.source.write_text(json.dumps(source))
+        self.target.write_text(json.dumps(target, indent=4))
+        original = self.target.read_bytes()
+        plan = self.plan()
+        self.assertTrue(plan.can_keep_local)
+        self.assertFalse(plan.can_import_pa)
+        self.apply(keep_local=True)
+        self.assertEqual(self.target.read_bytes(), original)
+        self.assertEqual(self.plan().action, "unchanged")
+        source["filament_cost"] = ["18"]
+        self.source.write_text(json.dumps(source))
+        self.apply()
+        self.source.write_text(json.dumps(dict(source, **self.pa)))
+        self.apply()
+        merged = json.loads(self.target.read_bytes())
+        self.assertEqual(merged, dict(target, filament_cost=["18"], **self.pa))
+        self.assertEqual(self.plan().action, "unchanged")
+
+    def test_keep_old_profile_rejects_stale_preview_and_unmanaged_copy(self):
+        self.legacy_state()
+        self.edit_target_and_calibrate()
+        keep = self.plan(keep_local=True)
+        self.target.write_bytes(self.target.read_bytes() + b" ")
+        with self.assertRaises(StandardOrcaMirrorError):
+            apply_standard_orca_mirror(keep)
+        (self.dst / ".u1fa/standard-orca-mirror.json").unlink()
+        self.assertEqual(self.plan(keep_local=True).action, "blocked")
+
+    def test_equal_values_without_history_need_no_recovery(self):
+        self.legacy_state()
+        data = dict(self.original, filament_max_volumetric_speed=["20"])
+        self.source.write_text(json.dumps(data))
+        self.target.write_text(json.dumps(data, indent=2))
+        self.assertEqual(self.plan().action, "adopt")
+        self.apply()
+        self.assertEqual(self.plan().action, "unchanged")
+
     def test_changed_pa_on_both_sides_is_a_conflict(self):
         self.edit_target_and_calibrate()
         target = json.loads(self.target.read_bytes())
