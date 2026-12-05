@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import tempfile
 import time
+import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
@@ -32,8 +34,13 @@ class StandardOrcaMirrorPlan:
     action: MirrorAction
     reason: str = ""
 
-    def to_dict(self) -> dict[str, str]:
+    merged_json: str | None = None
+    can_import_pa: bool = False
+
+    def to_dict(self) -> dict:
+
         payload = asdict(self)
+        payload.pop("merged_json")
         payload["source_path"] = str(self.source_path)
         payload["target_path"] = str(self.target_path)
         return payload
@@ -136,6 +143,7 @@ def _load_state(target_dir: Path) -> dict[str, dict[str, str]]:
                 "profile_name": str(value.get("profile_name", "")),
                 "source_sha256": str(value.get("source_sha256", "")),
                 "target_sha256": str(value.get("target_sha256", "")),
+                "baseline": value.get("baseline", ""),
             }
     return result
 
@@ -236,10 +244,78 @@ def _portable_profile_bytes(path: Path, profile_name: str) -> bytes:
     return data
 
 
+_PA_FIELDS = (
+    "enable_pressure_advance", "pressure_advance", "adaptive_pressure_advance",
+    "adaptive_pressure_advance_model", "adaptive_pressure_advance_overhangs",
+    "adaptive_pressure_advance_bridges",
+)
+_MISSING = object()
+_APPLY_LOCK = threading.RLock()
+
+
+def _has_calibrated_pa(profile: dict) -> bool:
+    if not all(isinstance(profile.get(k), list) and len(profile[k]) == 1 for k in _PA_FIELDS):
+        return False
+    if profile["adaptive_pressure_advance"] != ["1"] or profile["enable_pressure_advance"] != ["1"]:
+        return False
+    try:
+        rows = [list(map(float, row.split(",")))
+                for row in profile["adaptive_pressure_advance_model"][0].splitlines()]
+        return len(rows) >= 2 and all(
+            len(row) == 3 and all(map(math.isfinite, row))
+            and row[0] >= 0 and row[1] > 0 and row[2] > 0 for row in rows
+        )
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _last_source(record, source_path, source_bytes, target_bytes):
+    baseline = record.get("baseline")
+    if baseline:
+        return json.loads(baseline)
+    # 2.0.14 saved only hashes. Its pre-calibration backups can prove which
+    # values were present when the destination was last synchronized.
+    wanted = record["source_sha256"]
+    for data in (source_bytes, target_bytes):
+        if _sha256(data) == wanted:
+            return json.loads(data)
+    folder = source_path.parent / ".u1fa" / "backups"
+    if folder.is_dir() and not folder.is_symlink() and not folder.parent.is_symlink():
+        for path in sorted(folder.iterdir(), reverse=True):
+            if (path.name.startswith(source_path.name + ".u1fa-backup-")
+                    and not path.is_symlink() and path.is_file()):
+                data = path.read_bytes()
+                if _sha256(data) == wanted:
+                    return json.loads(data)
+    return None
+
+
+def _merge_profile(baseline, source, target):
+    merged = dict(target)
+    # Treat a calibration as a unit: mixing two different models and fallback
+    # values would produce a calibration neither slicer actually contained.
+    keys = set(baseline) | set(source) | set(target)
+    groups = [(key,) for key in sorted(keys.difference(_PA_FIELDS))] + [_PA_FIELDS]
+    for group in groups:
+        old, new, local = (tuple(profile.get(k, _MISSING) for k in group)
+                           for profile in (baseline, source, target))
+        if new == old or local == new:
+            continue
+        if local != old:
+            return None, group[0] if len(group) == 1 else "Adaptive PA"
+        for key in group:
+            if key in source:
+                merged[key] = source[key]
+            else:
+                merged.pop(key, None)
+    return merged, ""
+
+
 def plan_standard_orca_mirror(
     source_dir: Path,
     target_dir: Path,
     profile_name: str,
+    *, import_pa: bool = False,
 ) -> StandardOrcaMirrorPlan:
     source_dir = source_dir.expanduser().resolve()
     target_dir = target_dir.expanduser().resolve()
@@ -333,28 +409,47 @@ def plan_standard_orca_mirror(
             "Esiste già un profilo Orca Slicer con lo stesso nome e non è gestito da U1FA",
         )
 
-    if (
-        record.get("profile_name") != profile_name
-        or record.get("target_sha256") != target_hash
-    ):
-        return StandardOrcaMirrorPlan(
-            profile_name,
-            source_path,
-            target_path,
-            source_hash,
-            target_hash,
-            "blocked",
-            "Il profilo mirror è stato modificato fuori da U1FA; nessuna sovrascrittura",
-        )
+    def result(action, reason="", merged_json=None, can_import_pa=False):
+        return StandardOrcaMirrorPlan(profile_name, source_path, target_path, source_hash,
+                                      target_hash, action, reason, merged_json, can_import_pa)
 
-    return StandardOrcaMirrorPlan(
-        profile_name,
-        source_path,
-        target_path,
-        source_hash,
-        target_hash,
-        "update",
-    )
+    if record.get("profile_name") != profile_name:
+        return result("blocked", "Identità del profilo mirror cambiata")
+    if (record["target_sha256"] == target_hash
+            and record["source_sha256"] == record["target_sha256"]):
+        return result("update")
+
+    source = json.loads(source_bytes)
+    try:
+        target = json.loads(target_bytes)
+    except (UnicodeError, ValueError):
+        return result("blocked", "Il profilo OrcaSlicer contiene JSON non valido")
+    if (not isinstance(target, dict) or target.get("name") != profile_name
+            or target.get("from") not in (None, "User")
+            or target.get("filament_settings_id") not in (None, [profile_name])
+            or target.get("filament_id", source.get("filament_id")) != source.get("filament_id")):
+        return result("blocked", "Identità del profilo OrcaSlicer cambiata")
+
+    if import_pa and _has_calibrated_pa(source):
+        merged = dict(target)
+        merged.update({key: source[key] for key in _PA_FIELDS})
+    else:
+        baseline = _last_source(record, source_path, source_bytes, target_bytes)
+        if baseline is None:
+            return result("blocked", "Storico del profilo 2.0.14 insufficiente per unire le modifiche",
+                          can_import_pa=_has_calibrated_pa(source))
+        merged, conflict = _merge_profile(baseline, source, target)
+        if merged is None:
+            return result("blocked", f"Impostazione modificata in entrambi gli slicer: {conflict}",
+                          can_import_pa=_has_calibrated_pa(source))
+    if merged == target:
+        action = "unchanged" if (record["source_sha256"] == source_hash
+                                 and record["target_sha256"] == target_hash) else "adopt"
+        return result(action, "Impostazioni locali di OrcaSlicer conservate")
+    if merged == source:
+        return result("update")
+    return result("update", "Mantiene le impostazioni locali di OrcaSlicer",
+                  json.dumps(merged, ensure_ascii=False, indent=4) + "\n")
 
 
 def _backup_target(target_path: Path) -> Path:
@@ -426,6 +521,11 @@ def _ensure_info_file(target_path: Path) -> None:
 def apply_standard_orca_mirror(
     plan: StandardOrcaMirrorPlan,
 ) -> StandardOrcaMirrorPlan:
+    with _APPLY_LOCK:
+        return _apply_mirror(plan)
+
+
+def _apply_mirror(plan: StandardOrcaMirrorPlan) -> StandardOrcaMirrorPlan:
     if plan.action == "blocked":
         raise StandardOrcaMirrorError(plan.reason or "Mirror Orca bloccato")
 
@@ -462,14 +562,14 @@ def apply_standard_orca_mirror(
                 "Il profilo Orca Slicer è cambiato dopo l'anteprima"
             )
         _backup_target(plan.target_path)
-        _atomic_write(plan.target_path, source_bytes)
+        _atomic_write(plan.target_path, plan.merged_json.encode() if plan.merged_json is not None else source_bytes)
     elif plan.action in {"adopt", "unchanged"}:
         if not plan.target_path.is_file() or plan.target_path.is_symlink():
             raise StandardOrcaMirrorError(
                 "Il profilo destinazione è cambiato dopo l'anteprima"
             )
         current_target_hash = _sha256(plan.target_path.read_bytes())
-        if current_target_hash != current_source_hash:
+        if current_target_hash != plan.target_sha256:
             raise StandardOrcaMirrorError(
                 "Il profilo Orca Slicer è cambiato dopo l'anteprima"
             )
@@ -479,6 +579,7 @@ def apply_standard_orca_mirror(
         "profile_name": plan.profile_name,
         "source_sha256": current_source_hash,
         "target_sha256": final_hash,
+        "baseline": source_bytes.decode("utf-8"),
     }
     _write_state(target_dir, state)
 

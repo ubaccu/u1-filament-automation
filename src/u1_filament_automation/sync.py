@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import SpoolmanInventory
-from .orca_profile_discovery import PLA_BASIC_U1, PLA_BASIC_U1_04
+from .orca_profile_discovery import PLA_BASIC_U1, U1_PRESET_ALIASES
 from .orca_profile import ProfileMaterializationError, build_detached_profile_payload
 
 
@@ -283,8 +283,8 @@ _U1_ENGINEERING_FALLBACKS = {
 
 def base_profile_path(system_dir: Path, base: str) -> Path:
     candidates = [system_dir / f"{base}.json"]
-    if base == PLA_BASIC_U1:
-        candidates.append(system_dir / f"{PLA_BASIC_U1_04}.json")
+    if base in U1_PRESET_ALIASES:
+        candidates.append(system_dir / f"{U1_PRESET_ALIASES[base]}.json")
     elif base == "Snapmaker PLA Silk":
         candidates.append(system_dir / "Snapmaker PLA Silk @U1.json")
     elif base == "Snapmaker PLA Silk @U1":

@@ -83,6 +83,7 @@ from .spoolman import (
     first_working_inventory,
     plan_spool_creation,
 )
+from .profile_equivalence import profile_names_equivalent
 from .sync import _filament_for_spool, base_profile_path, default_system_dir, sync_profiles
 from .update import (
     DEFAULT_GITHUB_REPOSITORY,
@@ -543,6 +544,27 @@ class CalibrationController:
             raise GUIError(str(exc)) from exc
         self._standard_orca_mirror_enabled = True
         return tuple(results)
+
+    def import_conflicting_pa(self, name: str, source_hash: str, target_hash: str) -> None:
+        with self._lock:
+            if self._job.state in ACTIVE_CALIBRATION_STATES:
+                raise GUIError("Attendere la fine della calibrazione in corso")
+            if name not in {item.profile_name for item in self._profiles} and not any(
+                profile_names_equivalent(name, item.profile_name) for item in self._profiles
+            ):
+                raise GUIError("Profilo non presente nell’inventario")
+        if not self.standard_orca_mirror_is_enabled() or not self.real_orca_dir or not self.standard_orca_dir:
+            raise GUIError("Abilitare il mirror Orca Slicer")
+        try:
+            plan = plan_standard_orca_mirror(self.real_orca_dir, self.standard_orca_dir, name)
+            if not plan.can_import_pa or (plan.source_sha256, plan.target_sha256) != (source_hash, target_hash):
+                raise GUIError("Il profilo è cambiato. Riapri l’anteprima del mirror.")
+            repair = plan_standard_orca_mirror(self.real_orca_dir, self.standard_orca_dir, name, import_pa=True)
+            if (repair.source_sha256, repair.target_sha256) != (source_hash, target_hash):
+                raise GUIError("Il profilo è cambiato. Riapri l’anteprima del mirror.")
+            apply_standard_orca_mirror(repair)
+        except StandardOrcaMirrorError as exc:
+            raise GUIError(str(exc)) from exc
 
     def link_spooler_profiles(self, client: SpoolmanClient, inventory: SpoolmanInventory) -> list[str]:
         """Link exact portable U1FA profiles to their unique Spoolman filament."""
@@ -1978,7 +2000,7 @@ def _standard_orca_page(
 
     labels = {
         "create": _tr(language, "da creare", "will be created"),
-        "adopt": _tr(language, "identico: può essere adottato", "identical: can be adopted"),
+        "adopt": _tr(language, "da registrare nel mirror", "ready to track"),
         "update": _tr(language, "aggiornamento gestito", "managed update"),
         "unchanged": _tr(language, "già sincronizzato", "already synchronized"),
         "blocked": _tr(language, "bloccato", "blocked"),
@@ -1997,6 +2019,14 @@ def _standard_orca_page(
                 reason += f"<br>{pa_status}"
             except (OSError, ValueError):
                 pass
+        if enabled and plan.can_import_pa:
+            label = _tr(language, "Importa solo il PA da Snapmaker Orca", "Import only PA from Snapmaker Orca")
+            reason += (f'<form method="post" action="/standard-orca/import-pa">'
+                       f'<input type="hidden" name="token" value="{token}">'
+                       f'<input type="hidden" name="profile" value="{html.escape(plan.profile_name, quote=True)}">'
+                       f'<input type="hidden" name="source_hash" value="{plan.source_sha256}">'
+                       f'<input type="hidden" name="target_hash" value="{plan.target_sha256}">'
+                       f'<button type="submit">{label}</button></form>')
         rows.append(
             f'<li><strong>{html.escape(plan.profile_name)}</strong> — '
             f'<span class="{cls}">{html.escape(labels.get(plan.action, plan.action))}</span>{reason}</li>'
@@ -2013,7 +2043,10 @@ def _standard_orca_page(
     status = _tr(language, "ATTIVO" if enabled else "DISATTIVATO", "ENABLED" if enabled else "DISABLED")
     status_class = "ok" if enabled else "muted"
     if enabled:
-        action = f"""<form method="post" action="/standard-orca/disable">
+        action = f"""<form method="post" action="/standard-orca/sync">
+<input type="hidden" name="token" value="{token}">
+<button>{_tr(language, 'Sincronizza ora', 'Sync now')}</button></form>
+<form method="post" action="/standard-orca/disable">
 <input type="hidden" name="token" value="{token}">
 <label><input style="width:auto" type="checkbox" name="confirm" value="yes" required> {_tr(language, 'Confermo di voler disattivare gli aggiornamenti automatici verso Orca Slicer standard', 'I confirm that I want to disable automatic updates to standard Orca Slicer')}</label>
 <p><button class="secondary" type="submit">{_tr(language, 'Disattiva mirror', 'Disable mirror')}</button></p></form>"""
@@ -2044,7 +2077,7 @@ def _standard_orca_page(
 <div class="card">{error_box}
 <p><strong>{_tr(language, 'Stato', 'Status')}:</strong> <span class="{status_class}">{status}</span><br>
 <strong>{_tr(language, 'Cartella rilevata', 'Detected folder')}:</strong><br><code>{html.escape(str(target))}</code></p>
-<p class="muted">{_tr(language, 'Snapmaker Orca resta lo slicer principale di U1FA. Questa funzione è opzionale e copia soltanto profili U1FA completamente materializzati. Un profilo standard già esistente e diverso non viene mai sovrascritto.', 'Snapmaker Orca remains U1FA’s primary slicer. This feature is optional and copies only fully materialized U1FA profiles. An existing different standard Orca profile is never overwritten.')}</p>
+<p class="muted">{_tr(language, 'Snapmaker Orca resta lo slicer principale di U1FA. Questa funzione è opzionale e copia soltanto profili U1FA completamente materializzati. Il mirror conserva le modifiche locali e segnala i conflitti sullo stesso parametro.', 'Snapmaker Orca remains U1FA’s primary slicer. This feature is optional and copies only fully materialized U1FA profiles. Local edits are preserved and conflicting changes to the same setting are flagged.')}</p>
 {details}
 {action}
 <p><a class="button secondary" href="/">{_tr(language, 'Torna alla schermata iniziale', 'Return to home')}</a></p></div>"""
@@ -2690,6 +2723,18 @@ def _handler(controller: CalibrationController, token: str):
                             "Explicit confirmation missing: mirror not enabled",
                         ))
                     controller.enable_standard_orca_mirror()
+                    self.send_response(303)
+                    self.send_header("Location", "/standard-orca")
+                    self.end_headers()
+                    return
+                if path in {"/standard-orca/sync", "/standard-orca/import-pa"}:
+                    if not controller.standard_orca_mirror_is_enabled():
+                        raise GUIError("Abilitare il mirror Orca Slicer")
+                    if path.endswith("/sync"):
+                        controller.enable_standard_orca_mirror()
+                    else:
+                        controller.import_conflicting_pa(values.get("profile", ""), values.get("source_hash", ""),
+                                                         values.get("target_hash", ""))
                     self.send_response(303)
                     self.send_header("Location", "/standard-orca")
                     self.end_headers()

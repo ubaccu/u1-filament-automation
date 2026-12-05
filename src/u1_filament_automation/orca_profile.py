@@ -6,6 +6,9 @@ from pathlib import Path
 from typing import Any
 
 
+from .orca_profile_discovery import U1_PRESET_ALIASES
+
+
 class ProfileMaterializationError(RuntimeError):
     """Raised when an Orca system preset cannot be flattened safely."""
 
@@ -56,6 +59,12 @@ def flatten_filament_profile(
             if candidate.is_file() and not candidate.is_symlink():
                 parent_file = candidate
                 break
+        if parent_file is None and parent_name in U1_PRESET_ALIASES:
+            for folder in dict.fromkeys((*parent_dirs, base_file.parent)):
+                candidate = folder / f"{U1_PRESET_ALIASES[parent_name]}.json"
+                if candidate.is_file() and not candidate.is_symlink():
+                    parent_file = candidate
+                    break
         if parent_file is None:
             raise ProfileMaterializationError(f"profilo padre Orca non trovato: {parent_name}")
         merged = flatten_filament_profile(parent_file, _seen=seen, parent_dirs=parent_dirs)
