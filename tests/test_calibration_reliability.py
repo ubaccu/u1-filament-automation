@@ -190,11 +190,15 @@ class CalibrationReliability(unittest.TestCase):
     def test_legacy_warning_checks_only_known_macos_agent(self):
         self.c.legacy_mac_sync_loaded = True
         self.assertIn("legacy Spoolman",gui._home(self.c,"test-token",language="en"))
-        with patch.object(gui.sys,"platform","darwin"), patch.object(gui.subprocess,"run") as run:
+        with (
+            patch.object(gui.sys, "platform", "darwin"),
+            patch.object(gui.os, "getuid", return_value=501, create=True),
+            patch.object(gui.subprocess, "run") as run,
+        ):
             run.return_value.returncode = 0
             self.assertTrue(gui._legacy_mac_sync_loaded())
             self.assertEqual(run.call_args.args[0][:2],["/bin/launchctl","print"])
-            self.assertTrue(run.call_args.args[0][-1].endswith("/com.ivan.spoolman-orca-sync"))
+            self.assertEqual(run.call_args.args[0][-1], "gui/501/com.ivan.spoolman-orca-sync")
 
 
 if __name__ == "__main__":
