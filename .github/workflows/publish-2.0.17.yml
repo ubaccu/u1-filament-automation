@@ -1,4 +1,5 @@
 name: Publish U1FA 2.0.17
+# Rebuild all installers after making the macOS warning test portable on Windows.
 
 on:
   push:
