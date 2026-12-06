@@ -423,7 +423,7 @@ def plan_standard_orca_mirror(
 
     if record.get("profile_name") != profile_name:
         return result("blocked", "Identità del profilo mirror cambiata")
-    if (record["target_sha256"] == target_hash
+    if (not import_pa and record["target_sha256"] == target_hash
             and record["source_sha256"] == record["target_sha256"]):
         return result("update")
 
@@ -438,7 +438,9 @@ def plan_standard_orca_mirror(
             or target.get("filament_id", source.get("filament_id")) != source.get("filament_id")):
         return result("blocked", "Identità del profilo OrcaSlicer cambiata")
 
-    if import_pa and _has_calibrated_pa(source):
+    if import_pa:
+        if not _has_calibrated_pa(source):
+            return result("blocked", "Nessun PA calibrato valido da importare")
         merged = dict(target)
         merged.update({key: source[key] for key in _PA_FIELDS})
     else:

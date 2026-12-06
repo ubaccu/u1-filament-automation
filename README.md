@@ -86,7 +86,7 @@ chmod +x U1-Filament-Automation-*-Linux-x86_64.AppImage
 4. After creation, choose whether to **calibrate that spool now** or **create more spools and calibrate 2–4 of them sequentially later**.
 5. U1FA calculates the recommended calibration envelope from the profile's inherited volumetric-flow limit and shows the planned speeds, flows and actions before confirmation.
 6. When calibration finishes, U1FA backs up the selected Orca JSON and writes the validated PA values to that same profile.
-7. In a multi-spool queue, each calibration fully finishes and saves its profile before the next one starts; the queue stops at the first error.
+7. In a multi-spool queue, U1FA waits for the printer to return to idle before the next calibration. It stops if the printer does not become idle or a preset or transfer fails. If the calibration was saved but the mirror failed, retry the PA transfer from the result page without printing again.
 8. If you explicitly enable the **standard Orca Slicer** mirror, U1FA keeps protected copies of managed profiles without overwriting foreign or manually changed profiles. Snapmaker Orca remains the primary slicer.
 
 **Moving from Snapmaker Orca to OrcaSlicer.** In U1FA, open **Manage Orca Slicer profiles**, check the folder and preview, then select **Enable Orca Slicer mirror**. U1FA copies compatible filament profiles from your inventory, including inherited settings and saved Adaptive PA models. Creating a spool then prepares its profile in OrcaSlicer too. If you use Spooler, select **Automatically link filaments to Spooler**. You can disable the mirror later and keep using the transferred copies.

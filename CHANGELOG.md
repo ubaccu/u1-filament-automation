@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.17 — Affidabilità della coda Adaptive PA e del mirror
+
+- La coda Adaptive PA attende fino a 90 secondi tra due bobine solo durante la transizione post-calibrazione riconosciuta. Non attende in presenza di una stampa attiva o di altri stati non sicuri e non salta il controllo finale di inattività.
+- Nomi interni e duplicati dei preset vengono verificati prima di calibrare e di nuovo prima di salvare; una riscrittura concorrente non viene sovrascritta.
+- Il risultato distingue il PA salvato in Snapmaker Orca dalla copia verificata in OrcaSlicer standard. Se la copia non riesce, si può riprovare solo il trasferimento del PA della calibrazione corrente, senza G-code o modifiche ai parametri locali del preset di destinazione.
+- Su macOS, un avviso segnala il vecchio servizio `com.ivan.spoolman-orca-sync` quando è caricato; l'app non lo disattiva automaticamente.
+
 ## 2.0.16 — Recupero profili mirror precedenti
 
 - Quando manca lo storico della 2.0.14, si può mantenere il profilo OrcaSlicer e riprendere la sincronizzazione, anche senza un PA importabile. I profili con valori identici vengono riconosciuti automaticamente.

@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import secrets
+import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -55,6 +58,8 @@ from .pa_capture import (
 )
 from .pa_profile import (
     CalibrationIdentity,
+    adaptive_pa_values,
+    load_calibration_profile,
     PAProfileError,
     ProfileCandidate,
     find_profile_path,
@@ -123,11 +128,28 @@ VALIDATED_U1_ENVELOPE = Envelope(
     high_accel=10000,
 )
 LOGO_ASSET = Path(__file__).resolve().parent / "assets" / "u1fa_logo.png"
-ACTIVE_CALIBRATION_STATES = frozenset({"checking", "running", "recovering"})
+ACTIVE_CALIBRATION_STATES = frozenset({"checking", "running", "recovering", "waiting_idle", "retrying_mirror"})
 CALIBRATION_STORE_COUNT = 750
 MOONRAKER_READ_FAILURE_LIMIT = 8
 MOONRAKER_RECOVERY_ATTEMPTS = 4
 MOONRAKER_MAX_RETRY_DELAY = 30.0
+BETWEEN_SPOOLS_TIMEOUT = 90.0
+BETWEEN_SPOOLS_POLL = 2.0
+LEGACY_MAC_SYNC = "com.ivan.spoolman-orca-sync"
+
+
+def _legacy_mac_sync_loaded() -> bool:
+    if sys.platform != "darwin":
+        return False
+    try:
+        result = subprocess.run(
+            ["/bin/launchctl", "print", f"gui/{os.getuid()}/{LEGACY_MAC_SYNC}"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=1, check=False,
+        )
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 class GUIError(RuntimeError):
@@ -448,6 +470,7 @@ class CalibrationController:
         self._spooler_link_lock = threading.Lock()
         self._setup_lock = threading.Lock()
         self._job = JobSnapshot("idle", "Pronto")
+        self.legacy_mac_sync_loaded = _legacy_mac_sync_loaded()
         self._inventory = SpoolmanInventory(url=spoolman_url)
         self._profiles: tuple[ProfileCandidate, ...] = ()
         self._pending_creation: PreparedSpoolCreation | None = None
@@ -1135,7 +1158,7 @@ class CalibrationController:
             raise GUIError("Profilo non presente nell'inventario Spoolman corrente")
         if self.real_orca_dir is None:
             raise GUIError("Cartella reale di Snapmaker Orca non configurata")
-        profile_path = find_profile_path(self.real_orca_dir, matches[0].profile_name)
+        profile_path = self._check_calibration_profile(matches[0].profile_name)
         pa_k_min, pa_k_max, pa_k_source = _material_pa_k_range(matches[0].material)
         if envelope_mode not in {"auto", "manual"}:
             raise GUIError("Modalità envelope non valida")
@@ -1222,11 +1245,44 @@ class CalibrationController:
         with self._lock:
             self._job = snapshot
 
-    def _prepare_calibration(self, selection: CalibrationSelection):
+    def _check_calibration_profile(self, name: str) -> Path:
+        if self.real_orca_dir is None:
+            raise GUIError("Cartella reale di Snapmaker Orca non configurata")
+        path = find_profile_path(self.real_orca_dir, name)
+        load_calibration_profile(path, name)
+        return path
+
+    def _wait_between_spools(self, client: MoonrakerClient) -> None:
+        deadline = time.monotonic() + BETWEEN_SPOOLS_TIMEOUT
+        while True:
+            status = client.safety_status()
+            if status.safe_to_modify:
+                return
+            # Only the observed post-calibration transition is retryable.
+            # A real print, pause, disconnect or any other unsafe state stops the queue.
+            if not (status.klippy_state.casefold() == "ready"
+                    and status.print_state.casefold() in {"standby", "complete"}
+                    and not status.virtual_sd_active
+                    and status.idle_state.casefold() == "printing"
+                    and status.machine_state == "4"):
+                raise PrinterInstallError(
+                    f"Stato non sicuro fra due bobine: {status.to_dict()}. Nessun comando inviato."
+                )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise PrinterInstallError("La stampante non è tornata inattiva dopo 90 secondi.")
+            time.sleep(min(BETWEEN_SPOOLS_POLL, remaining))
+
+    def _prepare_calibration(self, selection: CalibrationSelection, *, wait_for_idle=False):
+        self._check_calibration_profile(selection.profile_name)
+
         client = MoonrakerClient(
             self.moonraker_url,
             timeout=self.timeout,
         )
+        if wait_for_idle:
+            self._wait_between_spools(client)
+            self._check_calibration_profile(selection.profile_name)
         status = require_safe_printer(client)
         if not client.has_gcode_macro("APA_COIL_SET_ENVELOPE"):
             raise GUIError("Macro APA_COIL_SET_ENVELOPE non caricata")
@@ -1256,7 +1312,7 @@ class CalibrationController:
 
         try:
             status, baseline = self._prepare_calibration(selection)
-        except (PrinterInstallError, PACaptureError, GUIError) as exc:
+        except (PrinterInstallError, PACaptureError, GUIError, PAProfileError) as exc:
             self._set_job(JobSnapshot("blocked", str(exc), selection))
             raise GUIError(str(exc)) from exc
 
@@ -1301,6 +1357,8 @@ class CalibrationController:
             raise GUIError(str(exc)) from exc
         if plan.count != len(selections):
             raise GUIError("Coda calibrazione non valida")
+        for selection in selections:
+            self._check_calibration_profile(selection.profile_name)
 
         with self._lock:
             if self._job.state in ACTIVE_CALIBRATION_STATES:
@@ -1325,8 +1383,16 @@ class CalibrationController:
         total = len(selections)
         for index, selection in enumerate(selections, start=1):
             try:
-                status, baseline = self._prepare_calibration(selection)
-            except (PrinterInstallError, PACaptureError, GUIError) as exc:
+                if index > 1:
+                    self._set_job(JobSnapshot(
+                        "waiting_idle",
+                        f"Attendo stampante inattiva prima della bobina {index}/{total}.",
+                        selection,
+                    ))
+                    status, baseline = self._prepare_calibration(selection, wait_for_idle=True)
+                else:
+                    status, baseline = self._prepare_calibration(selection)
+            except (PrinterInstallError, PACaptureError, GUIError, PAProfileError) as exc:
                 self._set_job(
                     JobSnapshot(
                         "error",
@@ -1375,15 +1441,21 @@ class CalibrationController:
             suite,
             apply=True,
             manual_profile=True,
+            verify_identity=True,
         )
         report_payload = report.to_dict()
+        expected = adaptive_pa_values(suite)
+        report_payload["expected_pa"] = expected
+        self._verify_calibration_pa(report.profile_path, selection.profile_name, expected)
+        mirror = None
         try:
-            mirror = self._mirror_standard_orca_profile(selection.profile_name)
-        except GUIError as exc:
+            if self._standard_orca_mirror_enabled:
+                mirror = self._transfer_calibration_pa(selection.profile_name, expected)
+        except (GUIError, PAProfileError, StandardOrcaMirrorError, OSError, ValueError) as exc:
             report_payload["standard_orca_mirror_error"] = str(exc)
             self._set_job(
                 JobSnapshot(
-                    "error",
+                    "mirror_pending",
                     str(exc),
                     selection,
                     report_payload,
@@ -1393,6 +1465,9 @@ class CalibrationController:
             return False
         if mirror is not None:
             report_payload["standard_orca_mirror"] = mirror.to_dict()
+            if message and state == "running":
+                message = message.replace("profilo Snapmaker Orca aggiornato con backup",
+                                          "PA verificato in entrambi gli slicer")
         self._set_job(
             JobSnapshot(
                 state,
@@ -1404,6 +1479,48 @@ class CalibrationController:
             )
         )
         return True
+
+    @staticmethod
+    def _verify_calibration_pa(path: Path, name: str, expected: dict) -> None:
+        data = load_calibration_profile(path, name)
+        if any(data.get(key) != value for key, value in expected.items()):
+            raise GUIError(f"PA non corrispondente alla calibrazione: {path.name}")
+
+    def _transfer_calibration_pa(self, name: str, expected: dict, *, retry=False):
+        if not self._standard_orca_mirror_enabled or self.standard_orca_dir is None:
+            raise GUIError("Mirror Orca Slicer non attivo")
+        if self.real_orca_dir is None:
+            raise GUIError("Cartella Snapmaker Orca non disponibile")
+        plan = plan_standard_orca_mirror(
+            self.real_orca_dir, self.standard_orca_dir, name, import_pa=retry,
+        )
+        if plan.action == "blocked":
+            raise GUIError(plan.reason)
+        self._verify_calibration_pa(plan.source_path, name, expected)
+        result = apply_standard_orca_mirror(plan)
+        self._verify_calibration_pa(result.target_path, name, expected)
+        self._verify_calibration_pa(result.source_path, name, expected)
+        return result
+
+    def retry_calibration_mirror(self) -> None:
+        with self._lock:
+            job = self._job
+            if job.state != "mirror_pending" or job.selection is None or not job.report:
+                raise GUIError("Nessuna copia del PA da riprovare")
+            self._job = JobSnapshot("retrying_mirror", "Copia PA in Orca standard…",
+                                    job.selection, job.report, job.started_at)
+        report = dict(job.report)
+        try:
+            mirror = self._transfer_calibration_pa(
+                job.selection.profile_name, report["expected_pa"], retry=True,
+            )
+        except (GUIError, PAProfileError, StandardOrcaMirrorError, OSError, ValueError) as exc:
+            self._set_job(JobSnapshot("mirror_pending", str(exc), job.selection, report, job.started_at))
+            return
+        report.pop("standard_orca_mirror_error", None)
+        report["standard_orca_mirror"] = mirror.to_dict()
+        self._set_job(JobSnapshot("completed", "PA verificato in entrambi gli slicer.",
+                                  job.selection, report, job.started_at))
 
     def _run_job(
         self,
@@ -1819,6 +1936,9 @@ def _home(
         label = _tr(language, "Gestisci profili Orca Slicer", "Manage Orca Slicer profiles")
         standard_orca_box = f'<div class="card"><a class="button" href="/standard-orca">{label}</a></div>'
 
+    legacy_warning = ""
+    if controller.legacy_mac_sync_loaded:
+        legacy_warning = f'<p class="warn">{_tr(language, "Vecchio servizio Spoolman–Orca attivo: può sovrascrivere i profili. U1FA non lo disattiva automaticamente.", "The legacy Spoolman–Orca service is active and may overwrite profiles. U1FA does not disable it automatically.")}</p>'
     calibration_form = f"""
 <form method="post" action="/preview">
 <input type="hidden" name="token" value="{token}">
@@ -1836,6 +1956,7 @@ def _home(
 {beta_box}
 {_update_card(controller, token, language)}
 {connection_box}
+{legacy_warning}
 <div class="card"><h2>{_tr(language, '0. Configurazione o ripristino U1FA AutoPA Mod', '0. Set up or restore U1FA AutoPA Mod')}</h2>
 <p>{_tr(language, "Controlla e, solo dopo due conferme, installa U1FA AutoPA Mod, la modifica Bottega3DLab per la calibrazione automatica dell’Adaptive Pressure Advance sulla Snapmaker U1. Dopo ogni aggiornamento firmware usa di nuovo questo controllo: ripristina calibratore, macro e include soltanto se l’originale Snapmaker è compatibile, crea backup verificati e blocca file sconosciuti.", "Checks and, only after two confirmations, installs U1FA AutoPA Mod, the Bottega3DLab modification for automatic Adaptive Pressure Advance calibration on the Snapmaker U1. Run this check again after every firmware update: it restores the calibrator, macro and include only when the Snapmaker original is compatible, creates verified backups and blocks unknown files.")}</p>
 <p><a class="button secondary" href="/printer-setup">{_tr(language, 'Controlla configurazione stampante', 'Check printer setup')}</a></p></div>
@@ -2512,6 +2633,17 @@ def _status(
             message = "Calibration completed; the Snapmaker Orca profile was updated after creating a backup."
         elif job.state in {"blocked", "error"}:
             message = f"Calibration blocked or failed. Technical detail: {job.message}"
+    if job.state == "waiting_idle" and language == "en":
+        message = "Waiting for the printer to become idle before the next spool."
+    elif job.state == "mirror_pending":
+        message = _tr(language,
+                      "PA salvato in Snapmaker Orca; copia in Orca standard non verificata. ",
+                      "PA saved in Snapmaker Orca; copy in standard Orca not verified. ") + job.message
+    elif job.state == "completed" and job.report and job.report.get("standard_orca_mirror"):
+        message = _tr(language, "PA verificato in Snapmaker Orca e Orca standard.",
+                      "PA verified in both Snapmaker Orca and standard Orca.")
+    elif job.state == "retrying_mirror" and language == "en":
+        message = "Copying and verifying PA in standard Orca…"
     recovery = ""
     if (
         job.state == "error"
@@ -2524,6 +2656,11 @@ def _status(
 <p>{_tr(language, 'Rilegge l’ultima suite completa da Moonraker e aggiorna esclusivamente il profilo indicato, creando prima un backup. Non avvia una nuova calibrazione e non invia alcun G-code.', 'Reads the latest complete suite from Moonraker and updates only the selected profile after creating a backup. It does not start another calibration or send any G-code.')}</p>
 <form method="post" action="/recover"><input type="hidden" name="token" value="{token}">
 <button type="submit">{_tr(language, 'Recupera ultima calibrazione', 'Recover latest calibration')}</button></form></div>"""
+    if job.state == "mirror_pending" and token:
+        recovery = f"""<div class="card">
+<p>{_tr(language, 'Riprova solo la copia del PA in Orca standard. Non ricalibra e non cambia i colori o altri parametri locali.', 'Retry copying only PA to standard Orca. It does not recalibrate or change colours or other local settings.')}</p>
+<form method="post" action="/retry-calibration-mirror"><input type="hidden" name="token" value="{token}">
+<button type="submit">{_tr(language, 'Riprova solo il trasferimento del PA', 'Retry PA transfer only')}</button></form></div>"""
     body = f"""<h1>{_tr(language, 'Stato calibrazione', 'Calibration status')}</h1><div class="card">
 <p><strong>{_tr(language, 'Stato', 'Status')}:</strong> {html.escape(job.state)}</p>{details}
 <p>{html.escape(message)}</p>{report}
@@ -2831,6 +2968,12 @@ def _handler(controller: CalibrationController, token: str):
                     self.send_header("Location", "/spool-created")
                     self.end_headers()
                     return
+                if path == "/retry-calibration-mirror":
+                    controller.retry_calibration_mirror()
+                    self.send_response(303)
+                    self.send_header("Location", "/status")
+                    self.end_headers()
+                    return
                 if path == "/recover":
                     controller.start_recovery()
                     self.send_response(303)
@@ -2894,7 +3037,7 @@ def _handler(controller: CalibrationController, token: str):
                     self._send(_printer_setup_form(token, str(exc), language), 400)
                 elif path.startswith("/updates"):
                     self._send(_updates_page(controller, token, str(exc), language), 400)
-                elif path == "/recover":
+                elif path in {"/recover", "/retry-calibration-mirror"}:
                     self._send(_status(controller, language, token), 400)
                 else:
                     self._send(_home(controller, token, str(exc), language), 400)

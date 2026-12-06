@@ -86,7 +86,7 @@ chmod +x U1-Filament-Automation-*-Linux-x86_64.AppImage
 4. Dopo la creazione scegli se **calibrare subito quella bobina** oppure **crearne altre e calibrare 2–4 bobine in sequenza più tardi**.
 5. U1FA calcola l'envelope consigliato partendo dal limite di flusso volumetrico ereditato dal profilo e mostra velocità, flussi e operazioni previste prima della conferma.
 6. A calibrazione conclusa crea un backup del JSON Orca e scrive i valori PA validati nello stesso profilo.
-7. Nella coda multi-bobina ogni calibrazione termina e salva il proprio profilo prima che inizi la successiva; al primo errore la coda si ferma.
+7. Nella coda multi-bobina U1FA aspetta che la stampante torni inattiva prima della calibrazione successiva. La coda si ferma se la U1 non torna pronta o se un profilo o il trasferimento fallisce. Se il PA è stato salvato ma il mirror non riesce, riprova solo il trasferimento del PA dalla pagina del risultato, senza ristampare.
 8. Se abiliti volontariamente il mirror **Orca Slicer standard**, U1FA mantiene una copia protetta dei profili gestiti senza sovrascrivere profili esterni o modificati manualmente. Snapmaker Orca resta lo slicer principale.
 
 **Passare da Snapmaker Orca a OrcaSlicer.** In U1FA apri **Gestisci profili Orca Slicer**, verifica la cartella e l’anteprima, poi seleziona **Abilita mirror Orca Slicer**. U1FA copia i profili filamento compatibili del tuo inventario, inclusi i valori ereditati e il modello Adaptive PA salvato. Da quel momento **Crea bobina** prepara il profilo anche in OrcaSlicer. Se usi Spooler, scegli **Collega automaticamente i filamenti a Spooler**. Puoi disattivare il mirror quando vuoi e continuare a usare le copie già trasferite.
