@@ -237,7 +237,8 @@ def find_profile_path(user_dir: Path, profile_name: str) -> Path:
         )
     if len(unique) > 1:
         raise PAProfileError(
-            f"Più JSON Orca corrispondono a {profile_name}; nessuna modifica eseguita"
+            f"Più JSON Orca corrispondono a {profile_name}: "
+            f"{', '.join(path.name for path in sorted(unique))}; nessuna modifica eseguita"
         )
     if unique[0].parent != user_dir:
         raise PAProfileError(
@@ -260,13 +261,29 @@ def adaptive_pa_values(suite: PASuite) -> dict[str, list[str]]:
     }
 
 
-def _load_profile(path: Path) -> dict[str, Any]:
+def _load_profile(path: Path, raw: bytes | None = None) -> dict[str, Any]:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8") if raw is None else raw.decode("utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise PAProfileError(f"JSON Orca non valido ({path.name}): {exc}") from exc
     if not isinstance(payload, dict):
         raise PAProfileError(f"JSON Orca non valido ({path.name}): oggetto atteso")
+    return payload
+
+
+def load_calibration_profile(path: Path, profile_name: str, *, raw: bytes | None = None) -> dict[str, Any]:
+    """Fail closed if the selected preset identifies itself as another filament."""
+    if path.is_symlink():
+        raise PAProfileError(f"Link simbolico non consentito: {path.name}")
+    payload = _load_profile(path, raw)
+    name = payload.get("name")
+    setting_id = payload.get("filament_settings_id")
+    if (not isinstance(name, str) or name.casefold() != profile_name.casefold()
+            or setting_id not in (None, [], [""], [name], [profile_name])):
+        raise PAProfileError(
+            f"Identità profilo inattesa: file {path.name}, nome interno {name!r}, "
+            f"profilo selezionato {profile_name!r}. Nessuna modifica eseguita."
+        )
     return payload
 
 
@@ -284,13 +301,13 @@ def _backup_path(profile_path: Path) -> Path:
 def _write_atomic_with_backup(
     profile_path: Path,
     payload: dict[str, Any],
+    expected: bytes,
 ) -> Path:
     backup_path = _backup_path(profile_path)
     backup_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with backup_path.open("xb") as backup_handle:
-            with profile_path.open("rb") as source_handle:
-                shutil.copyfileobj(source_handle, backup_handle)
+            backup_handle.write(expected)
             backup_handle.flush()
             os.fsync(backup_handle.fileno())
         shutil.copystat(profile_path, backup_path)
@@ -316,6 +333,8 @@ def _write_atomic_with_backup(
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(temporary_path, profile_path.stat().st_mode)
+        if profile_path.is_symlink() or profile_path.read_bytes() != expected:
+            raise PAProfileError("Il profilo è cambiato durante il salvataggio; nessuna sovrascrittura eseguita")
         os.replace(temporary_path, profile_path)
         temporary_path = None
     except Exception as exc:
@@ -324,10 +343,7 @@ def _write_atomic_with_backup(
                 temporary_path.unlink()
             except OSError:
                 pass
-        try:
-            shutil.copy2(backup_path, profile_path)
-        except OSError:
-            pass
+        # Atomic replacement did not succeed. Never overwrite a concurrent edit.
         raise PAProfileError(f"Scrittura atomica fallita: {exc}") from exc
     return backup_path
 
@@ -339,9 +355,15 @@ def update_pa_profile(
     suite: PASuite,
     apply: bool = False,
     manual_profile: bool = False,
+    verify_identity: bool = False,
 ) -> PAProfileReport:
     profile_path = find_profile_path(user_dir, profile_name)
-    payload = _load_profile(profile_path)
+    try:
+        raw = profile_path.read_bytes()
+    except OSError as exc:
+        raise PAProfileError(f"Impossibile leggere il profilo {profile_path.name}: {exc}") from exc
+    payload = (load_calibration_profile(profile_path, profile_name, raw=raw) if verify_identity
+               else _load_profile(profile_path, raw))
     values = adaptive_pa_values(suite)
     changed_fields = tuple(
         key for key, value in values.items() if payload.get(key) != value
@@ -351,7 +373,7 @@ def update_pa_profile(
     if apply and changed_fields:
         updated_payload = dict(payload)
         updated_payload.update(values)
-        backup_path = _write_atomic_with_backup(profile_path, updated_payload)
+        backup_path = _write_atomic_with_backup(profile_path, updated_payload, raw)
         status = "updated"
 
     return PAProfileReport(
