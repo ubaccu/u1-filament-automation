@@ -1,6 +1,6 @@
 # Changelog
 
-## In sviluppo
+## 2.0.17 — Affidabilità della coda Adaptive PA e del mirror
 
 - La coda Adaptive PA attende fino a 90 secondi tra due bobine solo durante la transizione post-calibrazione riconosciuta. Non attende in presenza di una stampa attiva o di altri stati non sicuri e non salta il controllo finale di inattività.
 - Nomi interni e duplicati dei preset vengono verificati prima di calibrare e di nuovo prima di salvare; una riscrittura concorrente non viene sovrascritta.
