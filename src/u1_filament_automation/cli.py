@@ -482,6 +482,8 @@ def _run_printer_command(args) -> int:
                 planned = []
                 if plan.install_calibrator:
                     planned.append("sostituirebbe il calibratore creando un backup")
+                if plan.update_macro:
+                    planned.append("aggiornerebbe adaptive_pa_macro.cfg creando un backup")
                 if plan.create_macro:
                     planned.append("creerebbe adaptive_pa_macro.cfg")
                 if plan.update_printer_cfg:

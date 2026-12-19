@@ -31,9 +31,12 @@ $DataFiles = @(
     "u1fa_logo.png",
     "flow_calibrator_stock.py",
     "flow_calibrator_v6.py",
+    "flow_calibrator_stock_220.py",
     "flow_calibrator_stock_205.py",
+    "flow_calibrator_220_candidate.py",
     "flow_calibrator_205_candidate.py",
     "adaptive_pa_macro.cfg",
+    "adaptive_pa_macro_220.cfg",
     "adaptive_pa_macro_205.cfg"
 )
 $ProductImage = Join-Path $AssetsDir "snapmaker_u1_official.webp"

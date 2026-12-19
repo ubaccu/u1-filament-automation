@@ -72,6 +72,7 @@ from .printer import (
     PrinterSetupPlan,
     PrinterSetupResult,
     SSHPrinterTarget,
+    GuiPrinterTarget,
     install_printer_setup,
     plan_printer_setup,
     require_safe_printer,
@@ -473,6 +474,7 @@ class CalibrationController:
         self.legacy_mac_sync_loaded = _legacy_mac_sync_loaded()
         self._inventory = SpoolmanInventory(url=spoolman_url)
         self._profiles: tuple[ProfileCandidate, ...] = ()
+        self._completed_ticket = None
         self._pending_creation: PreparedSpoolCreation | None = None
         self._last_creation: SpoolCreationReceipt | None = None
         self._pending_setup: PreparedPrinterSetup | None = None
@@ -830,6 +832,7 @@ class CalibrationController:
         self.stop_profile_monitor()
         with self._lock:
             self.moonraker_url = moonraker_url
+            self._pending_creation = self._completed_ticket = None
             self.spoolman_url = spoolman_url
             self.ssh_target = f"root@{parsed.hostname}"
             self._firmware_checked = False
@@ -943,7 +946,7 @@ class CalibrationController:
         if not self.ssh_target:
             raise GUIError("Destinazione SSH U1 non configurata")
         use_password = bool(password)
-        return SSHPrinterTarget(
+        return GuiPrinterTarget(
             self.ssh_target,
             port=self.ssh_port,
             identity_file=self.identity_file,
@@ -960,10 +963,11 @@ class CalibrationController:
             try:
                 moonraker = MoonrakerClient(self.moonraker_url, timeout=self.timeout)
                 require_safe_printer(moonraker)
+                self._firmware_checked = False
                 target = self._printer_target(password)
                 loaded = moonraker.has_gcode_macro("APA_COIL_RUN_ULTRA")
                 plan = plan_printer_setup(target, loaded_by_klipper=loaded)
-                self._firmware_checked = True
+                self._firmware_checked = loaded and not plan.changes_required
             except PrinterInstallError as exc:
                 raise GUIError(str(exc)) from exc
             prepared = PreparedPrinterSetup(
@@ -988,6 +992,7 @@ class CalibrationController:
             try:
                 moonraker = MoonrakerClient(self.moonraker_url, timeout=self.timeout)
                 require_safe_printer(moonraker)
+                self._firmware_checked = False
                 target = self._printer_target(password)
                 loaded = moonraker.has_gcode_macro("APA_COIL_RUN_ULTRA")
                 current_plan = plan_printer_setup(target, loaded_by_klipper=loaded)
@@ -1000,8 +1005,9 @@ class CalibrationController:
                     target,
                     loaded_by_klipper=loaded,
                     power_cycle_required=True,
+                    confirmed_plan=prepared.plan,
                 )
-                self._firmware_checked = True
+                self._firmware_checked = loaded and not result.power_cycle_required
             except PrinterInstallError as exc:
                 raise GUIError(str(exc)) from exc
             receipt = PrinterSetupReceipt(result=result)
@@ -1029,6 +1035,14 @@ class CalibrationController:
         inventory = self._spoolman_client().inventory()
         return self._accept_inventory(inventory)
 
+    def _creation_inventory(self, client):
+        try:
+            return client.inventory()
+        except (ServiceError, OSError, TimeoutError) as exc:
+            raise GUIError(_tr(self.language(),
+                "Spoolman non raggiungibile. Verifica Docker, il servizio Spoolman e l’indirizzo configurato. Nessuna bobina creata.",
+                "Cannot reach Spoolman. Check Docker, the Spoolman service and the configured address. No spool was created.")) from exc
+
     def prepare_spool_creation(
         self,
         request: NewSpoolRequest,
@@ -1041,7 +1055,7 @@ class CalibrationController:
                 "Cartella reale di Snapmaker Orca non configurata: "
                 "nessuna bobina verrà creata"
             )
-        inventory = self._spoolman_client().inventory()
+        inventory = self._creation_inventory(self._spoolman_client())
         try:
             plan = plan_spool_creation(inventory, request)
         except ValueError as exc:
@@ -1057,23 +1071,26 @@ class CalibrationController:
             plan=plan,
         )
         with self._lock:
+            if self._pending_creation and self._pending_creation.plan == plan:
+                return self._pending_creation
             self._pending_creation = prepared
         return prepared
 
     def create_prepared_spool(self, ticket: str) -> SpoolCreationReceipt:
         with self._creation_lock:
             with self._lock:
+                if self._completed_ticket and secrets.compare_digest(self._completed_ticket, ticket):
+                    return self._last_creation
                 prepared = self._pending_creation
                 if prepared is None or not secrets.compare_digest(prepared.ticket, ticket):
                     raise GUIError(
                         "Conferma scaduta o già usata: nessuna bobina creata"
                     )
-                self._pending_creation = None
                 if self._job.state in ACTIVE_CALIBRATION_STATES:
                     raise GUIError("Attendere la fine della calibrazione in corso")
 
             client = self._spoolman_client()
-            inventory = client.inventory()
+            inventory = self._creation_inventory(client)
             try:
                 current_plan = plan_spool_creation(inventory, prepared.plan.request)
             except ValueError as exc:
@@ -1084,6 +1101,10 @@ class CalibrationController:
                     f"Profilo base Snapmaker non trovato: {current_plan.base_profile}. "
                     "Nessun dato scritto in Spoolman."
                 )
+            with self._lock:
+                if self._pending_creation is None or self._pending_creation.ticket != ticket:
+                    raise GUIError("Anteprima cambiata / Preview changed")
+                self._pending_creation = None
             try:
                 result = create_spool_from_plan(client, current_plan)
             except ServiceError as exc:
@@ -1126,6 +1147,7 @@ class CalibrationController:
                 spooler_notice=spooler_notice,
             )
             with self._lock:
+                self._completed_ticket = ticket
                 self._last_creation = receipt
             return receipt
 
@@ -2278,9 +2300,7 @@ def _printer_setup_preview(
     language: str = "it",
 ) -> str:
     plan = prepared.plan
-    has_writes = bool(
-        plan.install_calibrator or plan.create_macro or plan.update_printer_cfg
-    )
+    has_writes = plan.changes_required
     actions = []
     if plan.install_calibrator:
         actions.append(_tr(
@@ -2288,6 +2308,9 @@ def _printer_setup_preview(
             "Installare o ripristinare U1FA AutoPA Mod sostituendo il flow_calibrator.py originale compatibile dopo averne creato il backup",
             "Install or restore U1FA AutoPA Mod by replacing the compatible original flow_calibrator.py after creating its backup",
         ))
+    if plan.update_macro:
+        actions.append(_tr(language, "Aggiornare adaptive_pa_macro.cfg con backup",
+                           "Update adaptive_pa_macro.cfg with backup"))
     if plan.create_macro:
         actions.append(_tr(language, "Creare adaptive_pa_macro.cfg con lo SHA-256 validato", "Create adaptive_pa_macro.cfg with the validated SHA-256"))
     if plan.update_printer_cfg:

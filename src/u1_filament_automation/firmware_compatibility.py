@@ -16,14 +16,16 @@ BUILD_VERSION_PATH = PurePosixPath('/etc/BUILD_VERSION')
 MACRO_PATH = PurePosixPath('/home/lava/printer_data/config/adaptive_pa_macro.cfg')
 LEGACY_STOCK = 'dcbc26d5c726eb464b8e2a31d2856a816f3170bbda1ed5facb57fb19a816e894'
 LEGACY_V6 = '74ff744304657547e513fe74c3d42beb55f35eebd4d8f3e0749f0c7febc089ce'
-MACRO_SHA256 = 'db181aa5ee12b93886230a6b71cfd105c92a56cf4651e5e5dca7788aac7daeb4'
+MACRO_SHA256 = '6dfe819caceb84616751fe7abb08c01d0360bf7325daa92e25628ce58ff93a62'
+PREVIOUS_MACRO_SHA256 = 'db181aa5ee12b93886230a6b71cfd105c92a56cf4651e5e5dca7788aac7daeb4'
 STOCK_205 = 'c8e9576a2ce891877c8bc8b216ca80790b12b89d92a703c3c0a2a4c6e7e4ebfa'
 # Canonical firmware-2.0 assets are byte-for-byte identical to the files
 # validated on the real U1. Keep the TESTED aliases for compatibility with
 # existing internal imports; they intentionally resolve to the same digest.
 CANDIDATE_205 = '6225503bb6a5aa5bf1680160b590efc0904bf44da01ed8c3eaf84d3ab649a47b'
 TESTED_205 = CANDIDATE_205
-MACRO_205_SHA256 = 'a1e8ec08e0f07f8cb264b60bc10960e38ae6e40560fd46749e93cd0474f150a7'
+MACRO_205_SHA256 = '900a8717f1ff6556c542b611571f126c7f31fc0734b44ed1e9744fb2117612e2'
+PREVIOUS_MACRO_205_SHA256 = 'a1e8ec08e0f07f8cb264b60bc10960e38ae6e40560fd46749e93cd0474f150a7'
 MACRO_205_TESTED_SHA256 = MACRO_205_SHA256
 FULLVERSION_205 = '2.0.0.205_20260914173503'
 PAXX_152_V21_BUILD = '1.5.2-paxx12-21-2a88932'

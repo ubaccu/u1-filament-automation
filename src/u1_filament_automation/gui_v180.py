@@ -125,7 +125,8 @@ def _patch_prepare_spool_creation(gui_module: Any) -> None:
             # Clear that ticket and fail before create_prepared_spool can POST
             # anything to Spoolman or write an Orca profile.
             with controller._lock:
-                controller._pending_creation = None
+                if controller._pending_creation is prepared:
+                    controller._pending_creation = None
             raise gui_module.GUIError(
                 "Più profili Snapmaker Orca equivalenti corrispondono al filamento: "
                 "creazione bloccata prima di qualsiasi scrittura in Spoolman."
@@ -135,8 +136,6 @@ def _patch_prepare_spool_creation(gui_module: Any) -> None:
             plan=prepared.plan,
             profile_preview=preview,
         )
-        with controller._lock:
-            controller._pending_creation = enriched
         return enriched
 
     setattr(patched, "_u1fa_v180_profile_preview", True)

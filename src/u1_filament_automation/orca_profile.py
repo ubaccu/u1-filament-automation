@@ -99,6 +99,23 @@ def user_filament_id(profile_name: str) -> str:
 
 
 
+def complete_u1_variant(payload):
+    """Orca loads detached presets by their explicit extruder variant layout."""
+    printers = payload.get("compatible_printers")
+    if (payload.get("inherits") or "filament_extruder_variant" in payload
+            or not isinstance(printers, list) or not printers
+            or not all(isinstance(name, str) and name.split(" - ", 1)[0] ==
+                       "Snapmaker U1 (0.4 nozzle)" for name in printers)
+            or payload.get("compatible_printers_condition")
+            or payload.get("filament_type") not in (["PLA"], ["PETG"], ["ASA"], ["ABS"], ["TPU"])
+            or any(len(payload[key]) != 1 for key in ("filament_printable",
+                   "filament_extruder_compatibility", "filament_self_index")
+                   if isinstance(payload.get(key), list))):
+        return False
+    payload["filament_extruder_variant"] = ["Direct Drive Standard"]
+    return True
+
+
 def build_detached_profile_payload(
     base_file: Path,
     profile_name: str,
@@ -143,4 +160,5 @@ def build_detached_profile_payload(
         }
     )
     payload.pop("inherits", None)
+    complete_u1_variant(payload)
     return payload

@@ -23,6 +23,10 @@ from typing import Any, Callable, Protocol
 
 from .firmware_compatibility import (
     CANDIDATE_205,
+    EXTRAS,
+    MACRO_SHA256,
+    PREVIOUS_MACRO_SHA256,
+    PREVIOUS_MACRO_205_SHA256,
     MACRO_205_SHA256,
     MACRO_205_TESTED_SHA256,
     STOCK_205,
@@ -32,9 +36,13 @@ from .firmware_compatibility import (
 
 STOCK_SHA256 = "dcbc26d5c726eb464b8e2a31d2856a816f3170bbda1ed5facb57fb19a816e894"
 V6_SHA256 = "74ff744304657547e513fe74c3d42beb55f35eebd4d8f3e0749f0c7febc089ce"
-ADAPTIVE_PA_MACRO_SHA256 = (
-    "db181aa5ee12b93886230a6b71cfd105c92a56cf4651e5e5dca7788aac7daeb4"
-)
+# RC1 exact reviewed fingerprints.
+BESPOK_TASK_220 = "0be5458fd178193db428837ab9ec852787048a3b204dc564a8cc056520d34552"
+STOCK_220 = "efcd80b72e14e18a86e3fe6f1691bd013d66298b59f80ea3f6addecbf2a25e83"
+CANDIDATE_220 = "a8009b390757939c2afe5127c3e7fa3f83f82bd09c81b076c878bb4bdcd297ea"
+RC1_220 = "ef3b74dd72914ee4e509c7eaa13082232b924c531621eac12b4d3bfe1233e5c5"
+MACRO_220 = "5d948292511fbcf2ac2d7084a8091de523a8bd71eda58eaf2c34a600f7fb4333"
+ADAPTIVE_PA_MACRO_SHA256 = MACRO_SHA256
 ADAPTIVE_PA_MACRO_205_SHA256 = MACRO_205_SHA256
 ADAPTIVE_PA_MACRO_205_TESTED_SHA256 = MACRO_205_TESTED_SHA256
 FLOW_CALIBRATOR_PATH = PurePosixPath(
@@ -125,7 +133,7 @@ class AdaptivePAMacroStatus:
     @property
     def complete(self) -> bool:
         return (
-            self.state in {"v6-installed", "fw205-installed"}
+            self.state in {"v6-installed", "fw205-installed", "fw220-installed"}
             and self.loaded_by_klipper is True
         )
 
@@ -196,10 +204,11 @@ class PrinterSetupPlan:
     create_macro: bool
     update_printer_cfg: bool
     include_already_present: bool
+    update_macro: bool = False
 
     @property
     def changes_required(self) -> bool:
-        return self.install_calibrator or self.create_macro or self.update_printer_cfg
+        return self.install_calibrator or self.create_macro or self.update_macro or self.update_printer_cfg
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -207,6 +216,7 @@ class PrinterSetupPlan:
             "adaptive_pa_macro": self.macro.to_dict(),
             "install_calibrator": self.install_calibrator,
             "create_macro": self.create_macro,
+            "update_macro": self.update_macro,
             "update_printer_cfg": self.update_printer_cfg,
             "include_already_present": self.include_already_present,
             "changes_required": self.changes_required,
@@ -297,6 +307,11 @@ def inspect_calibrator(target: PrinterFileTarget) -> CalibratorStatus:
         raise PrinterInstallError(
             f"Impossibile leggere {target.display_path}: {exc}"
         ) from exc
+    if type(target) in (Candidate220Sandbox, GuiPrinterTarget):
+        digest = sha256_bytes(data)
+        if digest in {STOCK_220, RC1_220, CANDIDATE_220}:
+            state = "stock-compatible" if digest in {STOCK_220, RC1_220} else "fw220-installed"
+            return CalibratorStatus(path=target.display_path, sha256=digest, state=state)
     return classify_calibrator(data, target.display_path)
 
 
@@ -317,7 +332,13 @@ def inspect_adaptive_pa_macro(
     except (OSError, subprocess.SubprocessError) as exc:
         raise PrinterInstallError(f"Impossibile leggere {path}: {exc}") from exc
     digest = sha256_bytes(data)
-    if digest == ADAPTIVE_PA_MACRO_SHA256:
+    if digest == PREVIOUS_MACRO_SHA256:
+        state = "v6-update"
+    elif digest == PREVIOUS_MACRO_205_SHA256:
+        state = "fw205-update"
+    elif type(target) in (Candidate220Sandbox, GuiPrinterTarget) and digest == MACRO_220:
+        state = "fw220-installed"
+    elif digest == ADAPTIVE_PA_MACRO_SHA256:
         state = "v6-installed"
     elif digest in {
         ADAPTIVE_PA_MACRO_205_SHA256,
@@ -351,13 +372,27 @@ def printer_cfg_includes_macro(data: bytes) -> bool:
     return False
 
 
+def _setup_assets(target, digest):
+    if type(target) in (Candidate220Sandbox, GuiPrinterTarget) and digest in {STOCK_220, RC1_220, CANDIDATE_220}:
+        return (
+            ("flow_calibrator_220_candidate.py", STOCK_220, CANDIDATE_220),
+            ("adaptive_pa_macro_220.cfg", MACRO_220, "fw220-installed"),
+        )
+    return calibrator_install_spec(digest), macro_install_spec(digest)
+
+
 def plan_printer_setup(
     target: PrinterFileTarget,
     loaded_by_klipper: bool | None = None,
 ) -> PrinterSetupPlan:
+    report = None
     if isinstance(target, SSHPrinterTarget):
-        from .firmware_compatibility import require_live_firmware
-        require_live_firmware(target)
+        from .firmware_compatibility import inspect_firmware
+        report = inspect_firmware(target)
+        if type(target) is GuiPrinterTarget and report.version == "2.2.0":
+            _verify_rc2(target, report)
+        elif not report.live_install_allowed:
+            raise PrinterInstallError(report.message)
     calibrator = inspect_calibrator(target)
     if calibrator.state == "unknown-blocked":
         raise PrinterInstallError(
@@ -368,8 +403,31 @@ def plan_printer_setup(
         raise PrinterInstallError(
             "Macro Adaptive PA già presente ma non riconosciuta: nessuna sovrascrittura"
         )
-    _, _, expected_macro_state = macro_install_spec(calibrator.sha256)
-    if macro.state not in {"missing", expected_macro_state}:
+    if report is not None and (
+        report.hashes.get("flow_calibrator.py") != calibrator.sha256
+        or report.hashes.get("adaptive_pa_macro.cfg") != macro.sha256
+    ):
+        raise PrinterInstallError("File cambiati durante il controllo SSH")
+    _, (_, _, expected_macro_state) = _setup_assets(target, calibrator.sha256)
+    update_macro = (macro.state, expected_macro_state) in {
+        ("v6-update", "v6-installed"), ("fw205-update", "fw205-installed"),
+    }
+    if type(target) in (Candidate220Sandbox, GuiPrinterTarget) and expected_macro_state == "fw220-installed":
+        if report is not None and report.version != "2.2.0":
+            raise PrinterInstallError("Firmware inatteso")
+        if calibrator.sha256 == RC1_220 and macro.sha256 != MACRO_220:
+            raise PrinterInstallError("RC1: macro 220 non verificata")
+        if macro.sha256 == PREVIOUS_MACRO_205_SHA256 and calibrator.sha256 == STOCK_220:
+            try:
+                task = target.read_path_bytes(EXTRAS / "print_task_config.py")
+            except FileNotFoundError as exc:
+                raise PrinterInstallError("Missing print_task_config.py") from exc
+            if sha256_bytes(task) != BESPOK_TASK_220:
+                raise PrinterInstallError("Unverified print_task_config.py")
+            update_macro = True
+        if not printer_cfg_includes_macro(target.read_path_bytes(PRINTER_CFG_PATH)):
+            raise PrinterInstallError("Missing existing Adaptive PA include")
+    if not update_macro and macro.state not in {"missing", expected_macro_state}:
         raise PrinterInstallError(
             "Macro Adaptive PA riconosciuta ma appartenente a un'altra linea firmware"
         )
@@ -391,6 +449,7 @@ def plan_printer_setup(
         macro=macro,
         install_calibrator=calibrator.state == "stock-compatible",
         create_macro=macro.state == "missing",
+        update_macro=update_macro,
         update_printer_cfg=update_printer_cfg,
         include_already_present=include_present,
     )
@@ -417,15 +476,15 @@ def install_printer_setup(
     target: PrinterFileTarget,
     loaded_by_klipper: bool | None = None,
     power_cycle_required: bool = True,
+    confirmed_plan: PrinterSetupPlan | None = None,
 ) -> PrinterSetupResult:
     """Installa calibratore, macro e include con rollback automatico."""
     plan = plan_printer_setup(target, loaded_by_klipper=loaded_by_klipper)
-    asset_name, stock_sha256, installed_sha256 = calibrator_install_spec(
-        plan.calibrator.sha256
-    )
-    macro_asset, macro_sha256, expected_macro_state = macro_install_spec(
-        plan.calibrator.sha256
-    )
+    if type(target) is GuiPrinterTarget and plan != confirmed_plan:
+        raise PrinterInstallError("Anteprima assente o cambiata. Ripetere il controllo.")
+    flow_spec, macro_spec = _setup_assets(target, plan.calibrator.sha256)
+    asset_name, stock_sha256, installed_sha256 = flow_spec
+    macro_asset, macro_sha256, expected_macro_state = macro_spec
     macro_data = validated_asset(macro_asset, macro_sha256)
     calibrator_data = validated_asset(asset_name, installed_sha256)
     validate_python_source(calibrator_data, str(FLOW_CALIBRATOR_PATH))
@@ -436,10 +495,10 @@ def install_printer_setup(
     flow_write: FileWriteResult | None = None
     cfg_before_sha: str | None = None
     try:
-        if plan.create_macro:
+        if plan.create_macro or plan.update_macro:
             macro_write = target.write_path_atomic(
                 ADAPTIVE_PA_MACRO_PATH,
-                None,
+                plan.macro.sha256,
                 macro_data,
                 macro_sha256,
             )
@@ -458,13 +517,30 @@ def install_printer_setup(
             writes.append(cfg_write)
 
         if plan.install_calibrator:
-            flow_write = target.install_atomic(stock_sha256, calibrator_data)
+            if plan.calibrator.sha256 == RC1_220:
+                # The generic transaction records the exact pre-update backup digest.
+                flow_write = target.write_path_atomic(
+                    FLOW_CALIBRATOR_PATH, RC1_220, calibrator_data, installed_sha256)
+            else:
+                flow_write = target.install_atomic(stock_sha256, calibrator_data)
             writes.append(flow_write)
+        installed_calibrator = inspect_calibrator(target)
+        installed_macro = inspect_adaptive_pa_macro(
+            target, loaded_by_klipper=loaded_by_klipper
+        )
+        if installed_calibrator.sha256 != installed_sha256:
+            raise PrinterInstallError("Verifica finale calibratore AutoPA fallita")
+        if installed_macro.state != expected_macro_state:
+            raise PrinterInstallError("Verifica finale macro Adaptive PA fallita")
     except Exception as exc:
         rollback_errors: list[str] = []
         if flow_write is not None:
             try:
-                target.restore_atomic(flow_write.backup_path, installed_sha256)
+                if plan.calibrator.sha256 == RC1_220:
+                    target.restore_path_atomic(FLOW_CALIBRATOR_PATH, flow_write.backup_path,
+                                               installed_sha256, RC1_220)
+                else:
+                    target.restore_atomic(flow_write.backup_path, installed_sha256)
             except Exception as rollback_exc:
                 rollback_errors.append(f"calibratore: {rollback_exc}")
         if cfg_write is not None and cfg_before_sha is not None:
@@ -479,22 +555,18 @@ def install_printer_setup(
                 rollback_errors.append(f"printer.cfg: {rollback_exc}")
         if macro_write is not None:
             try:
-                target.delete_path_if_sha(
-                    ADAPTIVE_PA_MACRO_PATH, macro_sha256
-                )
+                if plan.update_macro:
+                    target.restore_path_atomic(
+                        ADAPTIVE_PA_MACRO_PATH, macro_write.backup_path,
+                        macro_sha256, plan.macro.sha256,
+                    )
+                else:
+                    target.delete_path_if_sha(ADAPTIVE_PA_MACRO_PATH, macro_sha256)
             except Exception as rollback_exc:
                 rollback_errors.append(f"macro: {rollback_exc}")
         detail = "" if not rollback_errors else "; rollback incompleto: " + "; ".join(rollback_errors)
         raise PrinterInstallError(f"Installazione annullata: {exc}{detail}") from exc
 
-    installed_calibrator = inspect_calibrator(target)
-    installed_macro = inspect_adaptive_pa_macro(
-        target, loaded_by_klipper=loaded_by_klipper
-    )
-    if installed_calibrator.sha256 != installed_sha256:
-        raise PrinterInstallError("Verifica finale calibratore AutoPA fallita")
-    if installed_macro.state != expected_macro_state:
-        raise PrinterInstallError("Verifica finale macro Adaptive PA fallita")
     return PrinterSetupResult(
         calibrator=installed_calibrator,
         macro=installed_macro,
@@ -641,9 +713,7 @@ class LocalPrinterTarget:
     ) -> FileWriteResult:
         backup = self._resolve_backup(backup_path)
         backup_data = backup.read_bytes()
-        _, expected_backup_sha256, _ = calibrator_install_spec(
-            expected_current_sha256
-        )
+        (_, expected_backup_sha256, _), _ = _setup_assets(self, expected_current_sha256)
         if sha256_bytes(backup_data) != expected_backup_sha256:
             raise PrinterInstallError("Il backup non corrisponde all'originale validato")
         validate_python_source(backup_data, str(self.path))
@@ -799,6 +869,10 @@ class LocalPrinterTarget:
         if target.is_symlink() or sha256_bytes(target.read_bytes()) != expected_current_sha256:
             raise PrinterInstallError("File cambiato: rimozione di rollback annullata")
         target.unlink()
+
+
+class Candidate220Sandbox(LocalPrinterTarget):
+    """Opt-in offline fixture only. No CLI, GUI or SSH selector."""
 
 
 _SSH_TARGET_RE = re.compile(r"^[A-Za-z0-9_.%+@:-]+$")
@@ -1047,9 +1121,7 @@ except Exception as exc:
         trusted = backup.name.startswith(BACKUP_PREFIX) or backup == LEGACY_BACKUP_PATH
         if backup.parent != self.remote_path.parent or not trusted:
             raise PrinterInstallError("Backup remoto non appartenente al calibratore U1FA")
-        _, expected_backup_sha256, _ = calibrator_install_spec(
-            expected_current_sha256
-        )
+        (_, expected_backup_sha256, _), _ = _setup_assets(self, expected_current_sha256)
         script = _remote_restore_script(
             str(self.remote_path),
             str(backup),
@@ -1057,6 +1129,45 @@ except Exception as exc:
             expected_backup_sha256,
         )
         return _write_result(self._run_script(script))
+
+
+class GuiPrinterTarget(SSHPrinterTarget):
+    """Only the interactive preview/confirmation path may migrate a 220 pair."""
+
+
+RC2_DEPENDENCIES = {
+    "filament_parameters.py": "c68b5732608ab5bab509db96ef28d9d47bd74d8680afcf07acd5b05d4e19aa26",
+    "machine_state_manager.py": "efe5a838325b1dd8fac0541837d4f347ae542a46b9fa30e25950a1a9254e9081",
+    "gcode_macro.py": "0c0f14ec0505ea1e33b55d4b146dc2e2eb443eca4a0c1e09a9db6eec652359e7",
+    "extruder.py": "9107f1a44a3d9131daa916a31afcbaadcdf686c6a513ec3c5e4b59d7a809d1d6",
+}
+
+
+def _verify_rc2(target, report):
+    from . import __version__
+    from .firmware_compatibility import BUILD_VERSION_PATH
+    blocked = "RC2: firmware o coppia calibratore/macro non verificati"
+    if (__version__ != "2.0.18-rc2" or report.full_version != "2.2.0.262_20261207151246"
+            or report.build_version or report.missing):
+        raise PrinterInstallError(blocked)
+    try:
+        target.read_path_bytes(BUILD_VERSION_PATH)
+    except FileNotFoundError:
+        pass
+    else:
+        raise PrinterInstallError(blocked)
+    hashes = dict(report.hashes)
+    try:
+        hashes["extruder.py"] = sha256_bytes(target.read_path_bytes(
+            EXTRAS.parent / "kinematics" / "extruder.py"))
+        hashes["gcode_macro.py"] = sha256_bytes(target.read_path_bytes(EXTRAS / "gcode_macro.py"))
+    except FileNotFoundError as exc:
+        raise PrinterInstallError(blocked) from exc
+    pair = hashes.get("flow_calibrator.py"), hashes.get("adaptive_pa_macro.cfg")
+    if (pair not in {(STOCK_220, PREVIOUS_MACRO_205_SHA256), (CANDIDATE_220, MACRO_220), (RC1_220, MACRO_220)}
+            or hashes.get("print_task_config.py") != BESPOK_TASK_220
+            or any(hashes.get(k) != v for k, v in RC2_DEPENDENCIES.items())):
+        raise PrinterInstallError(blocked)
 
 
 def _write_result(payload: dict[str, Any]) -> FileWriteResult:

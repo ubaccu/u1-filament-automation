@@ -13,7 +13,7 @@ from typing import Literal
 
 from .pa_profile import PAProfileError, find_profile_path
 from .sync import safe_filename, default_system_dir
-from .orca_profile import ProfileMaterializationError, flatten_filament_profile
+from .orca_profile import ProfileMaterializationError, flatten_filament_profile, complete_u1_variant
 from .profile_equivalence import profile_names_equivalent
 
 
@@ -239,8 +239,9 @@ def _portable_profile_bytes(path: Path, profile_name: str) -> bytes:
         effective["from"] = "User"
         effective["filament_settings_id"] = [profile_name]
         effective["name"] = profile_name
+        complete_u1_variant(effective)
         return (json.dumps(effective, ensure_ascii=False, indent=2) + "\n").encode()
-    if rename or moved_vendor:
+    if complete_u1_variant(payload) or rename or moved_vendor:
         payload["filament_settings_id"] = [profile_name]
         payload["name"] = profile_name
         return (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode()
@@ -306,6 +307,12 @@ def _merge_profile(baseline, source, target, kept_pa=None):
     for group in groups:
         old, new, local = (tuple(profile.get(k, _MISSING) for k in group)
                            for profile in (baseline, source, target))
+        if group == ("filament_extruder_variant",) and (
+            target.get("inherits") or target.get("compatible_printers") != source.get("compatible_printers")
+            or target.get("filament_type") != source.get("filament_type")
+            or (local != old and local != new)
+        ):
+            continue
         if new == old or local == new:
             continue
         if local != old and not (group == _PA_FIELDS and _pa_settings(target) == kept_pa):

@@ -51,7 +51,12 @@ class U1FA201HotfixTests(unittest.TestCase):
         canonical = printer._canonical_asset_bytes(
             printer.bundled_asset("adaptive_pa_macro_205.cfg").read_bytes()
         )
-        # Exact digest reported by the Windows 2.0.0 package in the field.
+        self.assertEqual(
+            hashlib.sha256(canonical.replace(b"\n", b"\r\n")).hexdigest(),
+            "3b0b061b5f0062a377c7fef99cc6938bb4c9a4d4a872ad5e99d89a391c284363",
+        )
+        # Reconstruct the Windows 2.0.0 package before the loop rename.
+        canonical = canonical.replace(b"loop_count", b"loop")
         self.assertEqual(
             hashlib.sha256(canonical.replace(b"\n", b"\r\n")).hexdigest(),
             "2eadf1c33c9d1e6adb63a8b2ce02b851950b168fbfb5594ba05a5f9f64383b53",
