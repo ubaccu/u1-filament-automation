@@ -36,7 +36,8 @@ from .firmware_compatibility import (
 
 STOCK_SHA256 = "dcbc26d5c726eb464b8e2a31d2856a816f3170bbda1ed5facb57fb19a816e894"
 V6_SHA256 = "74ff744304657547e513fe74c3d42beb55f35eebd4d8f3e0749f0c7febc089ce"
-# RC1 exact reviewed fingerprints.
+# Distributed firmware measurements: docs/FW220_SHA256.md
+STOCK_TASK_220 = "ffbe3060201de0dedff439a3079aac1c623ccc923690a0affc6405ee94423f1a"
 BESPOK_TASK_220 = "0be5458fd178193db428837ab9ec852787048a3b204dc564a8cc056520d34552"
 STOCK_220 = "efcd80b72e14e18a86e3fe6f1691bd013d66298b59f80ea3f6addecbf2a25e83"
 CANDIDATE_220 = "ea46978e9ddec0833a1b7cdbe495dbf4a55efeed8b2ea87fbb5ae7d260b75b93"
@@ -206,6 +207,9 @@ class PrinterSetupPlan:
     update_printer_cfg: bool
     include_already_present: bool
     update_macro: bool = False
+    # Bind the GUI confirmation to the exact live files, including calibration data.
+    cfg_sha256: str | None = None
+    task_sha256: str | None = None
 
     @property
     def changes_required(self) -> bool:
@@ -387,11 +391,12 @@ def plan_printer_setup(
     loaded_by_klipper: bool | None = None,
 ) -> PrinterSetupPlan:
     report = None
+    task_sha = cfg_sha = None
     if isinstance(target, SSHPrinterTarget):
         from .firmware_compatibility import inspect_firmware
         report = inspect_firmware(target)
         if type(target) is GuiPrinterTarget and report.version == "2.2.0":
-            _verify_fw220(target, report)
+            task_sha = _verify_fw220(target, report)
         elif not report.live_install_allowed:
             raise PrinterInstallError(report.message)
     calibrator = inspect_calibrator(target)
@@ -423,10 +428,21 @@ def plan_printer_setup(
                 task = target.read_path_bytes(EXTRAS / "print_task_config.py")
             except FileNotFoundError as exc:
                 raise PrinterInstallError("Missing print_task_config.py") from exc
-            if sha256_bytes(task) != BESPOK_TASK_220:
+            if sha256_bytes(task) != (task_sha or BESPOK_TASK_220):
                 raise PrinterInstallError("Unverified print_task_config.py")
             update_macro = True
-        if not printer_cfg_includes_macro(target.read_path_bytes(PRINTER_CFG_PATH)):
+        try:
+            cfg = target.read_path_bytes(PRINTER_CFG_PATH)
+        except FileNotFoundError as exc:
+            raise PrinterInstallError("Missing printer.cfg") from exc
+        cfg_sha = sha256_bytes(cfg)
+        included = printer_cfg_includes_macro(cfg)
+        if task_sha == STOCK_TASK_220:
+            if loaded_by_klipper and (not included or macro.state == "missing"):
+                raise PrinterInstallError("Macro APA caricata da una configurazione inattesa")
+            if not included:
+                _stock_cfg_with_include(cfg)  # validate before offering a write
+        elif not included:
             raise PrinterInstallError("Missing existing Adaptive PA include")
     if not update_macro and macro.state not in {"missing", expected_macro_state}:
         raise PrinterInstallError(
@@ -435,7 +451,10 @@ def plan_printer_setup(
 
     include_present = loaded_by_klipper is True
     update_printer_cfg = False
-    if not include_present:
+    if cfg_sha is not None:
+        include_present = included
+        update_printer_cfg = not included
+    elif not include_present:
         try:
             printer_cfg = target.read_path_bytes(PRINTER_CFG_PATH)
         except FileNotFoundError as exc:
@@ -453,7 +472,27 @@ def plan_printer_setup(
         update_macro=update_macro,
         update_printer_cfg=update_printer_cfg,
         include_already_present=include_present,
+        cfg_sha256=cfg_sha,
+        task_sha256=task_sha,
     )
+
+
+def _stock_cfg_with_include(data: bytes) -> bytes:
+    # Klipper owns everything below SAVE_CONFIG. Insert in the active section.
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise PrinterInstallError("printer.cfg non è UTF-8") from exc
+    if (b"\x00" in data or not re.search(rb"(?im)^\[include[ \t]+fluidd\.cfg\]", data)
+            or re.search(rb"(?im)^[ \t]*\[gcode_macro[ \t]+APA_", data)):
+        raise PrinterInstallError("printer.cfg stock non riconosciuto o macro APA in conflitto")
+    marker = re.search(rb"(?m)^#\*#", data)
+    offset = marker.start() if marker else len(data)
+    nl = b"\r\n" if b"\r\n" in data else b"\n"
+    prefix = data[:offset]
+    if not prefix.endswith(b"\n"):
+        prefix += nl
+    return prefix + PRINTER_CFG_INCLUDE.encode("ascii") + nl + data[offset:]
 
 
 def _printer_cfg_with_include(data: bytes) -> bytes:
@@ -508,7 +547,10 @@ def install_printer_setup(
         if plan.update_printer_cfg:
             cfg_before = target.read_path_bytes(PRINTER_CFG_PATH)
             cfg_before_sha = sha256_bytes(cfg_before)
-            cfg_after = _printer_cfg_with_include(cfg_before)
+            if plan.cfg_sha256 is not None and cfg_before_sha != plan.cfg_sha256:
+                raise PrinterInstallError("printer.cfg cambiato dopo la conferma")
+            cfg_after = (_stock_cfg_with_include(cfg_before) if plan.task_sha256 == STOCK_TASK_220
+                         else _printer_cfg_with_include(cfg_before))
             cfg_write = target.write_path_atomic(
                 PRINTER_CFG_PATH,
                 cfg_before_sha,
@@ -533,6 +575,11 @@ def install_printer_setup(
             raise PrinterInstallError("Verifica finale calibratore AutoPA fallita")
         if installed_macro.state != expected_macro_state:
             raise PrinterInstallError("Verifica finale macro Adaptive PA fallita")
+        if plan.cfg_sha256 is not None:
+            expected_cfg = cfg_write.sha256_after if cfg_write else plan.cfg_sha256
+            final_cfg = target.read_path_bytes(PRINTER_CFG_PATH)
+            if sha256_bytes(final_cfg) != expected_cfg or not printer_cfg_includes_macro(final_cfg):
+                raise PrinterInstallError("Verifica finale printer.cfg fallita")
     except Exception as exc:
         rollback_errors: list[str] = []
         if flow_write is not None:
@@ -1133,7 +1180,7 @@ except Exception as exc:
 
 
 class GuiPrinterTarget(SSHPrinterTarget):
-    """Only the interactive preview/confirmation path may migrate a 220 pair."""
+    """Only the interactive preview/confirmation path may install a 220 pair."""
 
 
 FW220_DEPENDENCIES = {
@@ -1144,11 +1191,11 @@ FW220_DEPENDENCIES = {
 }
 
 
-def _verify_fw220(target, report):
+def _verify_fw220(target, report) -> str:
     from . import __version__
     from .firmware_compatibility import BUILD_VERSION_PATH
     blocked = "Firmware 2.2.0: firmware o coppia calibratore/macro non verificati"
-    if (__version__ != "2.0.18" or report.full_version != "2.2.0.262_20261207151246"
+    if (__version__ != "2.0.19" or report.full_version != "2.2.0.262_20261207151246"
             or report.build_version or report.missing):
         raise PrinterInstallError(blocked)
     try:
@@ -1165,10 +1212,19 @@ def _verify_fw220(target, report):
     except FileNotFoundError as exc:
         raise PrinterInstallError(blocked) from exc
     pair = hashes.get("flow_calibrator.py"), hashes.get("adaptive_pa_macro.cfg")
-    if (pair not in {(STOCK_220, PREVIOUS_MACRO_205_SHA256), (CANDIDATE_220, MACRO_220), (RC1_220, MACRO_220), (RC2_220, MACRO_220)}
-            or hashes.get("print_task_config.py") != BESPOK_TASK_220
-            or any(hashes.get(k) != v for k, v in FW220_DEPENDENCIES.items())):
+    task = hashes.get("print_task_config.py")
+    if any(hashes.get(k) != v for k, v in FW220_DEPENDENCIES.items()):
         raise PrinterInstallError(blocked)
+    allowed = {(STOCK_220, PREVIOUS_MACRO_205_SHA256), (CANDIDATE_220, MACRO_220)}
+    if task == STOCK_TASK_220:
+        allowed.add((STOCK_220, None))
+    elif task == BESPOK_TASK_220:
+        allowed.update({(RC1_220, MACRO_220), (RC2_220, MACRO_220)})
+    else:
+        raise PrinterInstallError(blocked)
+    if pair not in allowed:
+        raise PrinterInstallError(blocked)
+    return task
 
 
 def _write_result(payload: dict[str, Any]) -> FileWriteResult:
@@ -1217,6 +1273,8 @@ try:
         os.fsync(handle.fileno())
     os.chmod(backup, stat.S_IMODE(metadata.st_mode))
     os.chown(backup, metadata.st_uid, metadata.st_gid)
+    if hashlib.sha256(backup.read_bytes()).hexdigest() != before:
+        raise RuntimeError("Verifica backup fallita")
     temporary = target.with_name("." + target.name + ".u1fa-" + uuid.uuid4().hex + ".tmp")
     with temporary.open("xb") as handle:
         handle.write(new_data)
@@ -1383,6 +1441,8 @@ try:
             os.fsync(handle.fileno())
         os.chmod(backup, stat.S_IMODE(metadata.st_mode))
         os.chown(backup, metadata.st_uid, metadata.st_gid)
+        if hashlib.sha256(backup.read_bytes()).hexdigest() != before:
+            raise RuntimeError("Verifica backup fallita")
         temporary = target.with_name("." + target.name + ".u1fa-" + uuid.uuid4().hex + ".tmp")
         with temporary.open("xb") as handle:
             handle.write(new_data)
