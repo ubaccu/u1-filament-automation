@@ -19,12 +19,15 @@ Gestisce bobine reali, genera o riutilizza in sicurezza i profili Snapmaker Orca
 
 </div>
 
-## 2.0.18
+## Novità della 2.0.18
 
-- Su Snapmaker U1 2.2.0.262 con configurazione verificata, Adaptive PA mantiene il target durante le misure concatenate e le pulizie intermedie. Il raffreddamento finale resta attivo.
-- Corretto il ciclo Jinja nelle macro precedenti. Il mirror gestisce i metadati dei profili compatibili in OrcaSlicer standard. Spoolman segnala il servizio irraggiungibile e protegge dalle conferme ripetute.
+**Adaptive PA mantiene la temperatura selezionata** tra campioni, gruppi e pulizie intermedie nelle sequenze concatenate su 2.2.0.262. La pulizia meccanica rimane attiva e il raffreddamento finale avviene a sequenza conclusa.
 
-Verifica fisica della candidata su T2 e macOS Intel. La migrazione 2.2.0 richiede file e include già riconosciuti. Vedi [Snapmaker U1 2.2.0.262](docs/COMPATIBILITA_FIRMWARE.md).
+- OrcaSlicer standard può tornare a mostrare i profili U1 compatibili privi della variante estrusore. La sincronizzazione può aggiornare i metadati delle copie gestite preservando le calibrazioni locali.
+- Spoolman segnala il servizio irraggiungibile e riutilizza la ricevuta se ripeti l’ultima conferma riuscita nella stessa sessione.
+- Prova fisica su T2 e macOS Intel con la coppia RC3, identica alla stabile. [Modifiche e validazione](CHANGELOG.md).
+
+**U1 2.2.0.262** · Solo migrazioni riconosciute. La prima installazione completamente stock è bloccata. [Verifica i requisiti](docs/COMPATIBILITA_FIRMWARE.md).
 
 ---
 
@@ -126,7 +129,11 @@ Prima della configurazione protetta abilita dal touchscreen:
 
 Poi usa **Controlla configurazione stampante** dentro U1FA. L'app può prima rilevare automaticamente in rete locale l'endpoint U1/Moonraker tramite controlli in sola lettura; la configurazione manuale resta disponibile. Dopo ogni aggiornamento firmware U1, esegui nuovamente il controllo prima di calibrare.
 
-**Compatibilità firmware:** U1FA 2.0.9 aggiunge il supporto fail-closed a PAXX `v2.0.0-paxx12-24` sulla base Snapmaker 2.0.0.205. Viene accettata soltanto quando full version esatta e SHA-256 dei componenti convalidati corrispondono; build PAXX sconosciute o future restano bloccate. PAXX 12-22 e 12-21 restano supportati come fingerprint separati.
+### Compatibilità firmware
+
+- **Snapmaker 2.2.0.262** · Dalla GUI, solo con build e hash riconosciuti, inclusa la variante personalizzata verificata di `print_task_config.py`, macro preesistente riconosciuta e include valido. La coppia RC3 non richiede scritture. Una U1 completamente stock non è abilitata.
+- **Snapmaker 1.5.2 e 2.0.0.205** · Restano disponibili i percorsi protetti specifici per le configurazioni già convalidate.
+- **PAXX 12-21, 12-22 e 12-24** · Ogni build richiede la propria combinazione di versione e hash. Le configurazioni sconosciute restano bloccate.
 
 Guide complete:
 

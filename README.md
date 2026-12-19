@@ -19,12 +19,15 @@ Manage real filament spools, generate or safely reuse Snapmaker Orca profiles, o
 
 </div>
 
-## 2.0.18
+## What’s new in 2.0.18
 
-- On the verified Snapmaker U1 2.2.0.262 configuration, Adaptive PA keeps the selected target through chained measurements and intermediate wipes. Final cooldown remains enabled.
-- Fixed the Jinja loop in earlier macros. Mirroring handles compatible preset metadata in standard OrcaSlicer. Spoolman reports unreachable services and guards against repeated confirmations.
+**Adaptive PA keeps the selected temperature** across samples, groups and intermediate wipes in chained measurements on 2.2.0.262. Mechanical cleaning stays active and final cooldown runs after the sequence.
 
-Physical candidate test on T2 and macOS Intel. Migration on 2.2.0 requires recognized files and an existing include. See [Snapmaker U1 2.2.0.262](docs/FIRMWARE_COMPATIBILITY.md).
+- Standard OrcaSlicer can display eligible U1 profiles missing their extruder variant again. Sync can repair managed copies while preserving local calibration data.
+- Spoolman reports unreachable services and returns the receipt if you repeat the last successful confirmation in the same session.
+- Physical test on T2 and macOS Intel using the RC3 pair, identical to the stable release. [Changes and validation](CHANGELOG.md).
+
+**U1 2.2.0.262** · Recognized migrations only. First-time setup on a completely stock printer is blocked. [Check requirements](docs/FIRMWARE_COMPATIBILITY.md).
 
 ---
 
@@ -126,7 +129,11 @@ Before protected printer configuration, enable on the U1 touchscreen:
 
 Then use **Check printer setup** inside U1FA. The application can first discover the U1/Moonraker endpoint on the local network using read-only checks; manual configuration remains available. After any U1 firmware update, run the setup check again before calibrating.
 
-**Firmware compatibility:** U1FA 2.0.9 adds fail-closed support for PAXX `v2.0.0-paxx12-24` on the Snapmaker 2.0.0.205 base. It is accepted only when the exact full version and reviewed component SHA-256 values match; unknown or future PAXX builds stay blocked. PAXX 12-22 and 12-21 remain supported as separate validated fingerprints.
+### Firmware compatibility
+
+- **Snapmaker 2.2.0.262** · GUI migration requires the recognized build and hashes, including the verified custom `print_task_config.py`, a recognized existing macro and a matching include. The RC3 pair needs no writes. Completely stock first-time setup is blocked.
+- **Snapmaker 1.5.2 and 2.0.0.205** · Existing protected paths remain available for previously verified configurations.
+- **PAXX 12-21, 12-22 and 12-24** · Each build requires its own version and hash combination. Unknown configurations remain blocked.
 
 See the full guides:
 

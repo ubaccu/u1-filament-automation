@@ -4,13 +4,53 @@
 
 ### Italiano
 
-- Su Snapmaker U1 2.2.0.262 con configurazione verificata, Adaptive PA mantiene il target durante le misure concatenate e le pulizie intermedie. Il raffreddamento finale resta attivo.
-- Corretto il ciclo Jinja nelle macro precedenti. Il mirror gestisce i metadati dei profili compatibili in OrcaSlicer standard. Spoolman segnala il servizio irraggiungibile e protegge dalle conferme ripetute.
+**Compatibilità e migrazione**
+
+- Aggiunto alla GUI il percorso protetto per la build Snapmaker U1 `2.2.0.262_20261207151246` senza `BUILD_VERSION`. La prima installazione su firmware completamente stock resta bloccata. Servono gli hash verificati, compresa la variante personalizzata di `print_task_config.py`, e un include esistente che copra la macro APA.
+- Con calibratore originale e precedente macro 205 riconosciuta si aggiornano entrambi i file. Con RC1 o RC2 e macro 220 si aggiorna solo il calibratore. La coppia RC3 è già allineata. La migrazione 220 lascia invariati `printer.cfg`, `print_task_config.py`, `purifier.py` e i file Bespok3D.
+- Mantenute le verifiche separate per Snapmaker 1.5.2, 2.0.0.205 e PAXX 12-21, 12-22 e 12-24. Conservati controllo SSH, conferma, backup dei file sostituiti, scritture atomiche per file, verifica SHA-256 e rollback in caso di errore.
+
+**Adaptive PA**
+
+- Portate sul calibratore Snapmaker 2.2.0 le sequenze `CHAIN` e `CHAIN_LAST`, le misure `APA_MEASURE_ONLY`, la stabilizzazione `APA_STABILIZE` e la chiusura `FLOW_CHAIN_CLOSE`. Conservata la selezione nativa degli algoritmi Standard e High Flow. Un reset nativo del PA invalida i valori precedenti da ripristinare.
+- Eliminato `M104 S170` durante le pulizie intermedie delle misure APA concatenate. Il target rimane quello scelto anche tra gruppi. Preservati movimenti, ventola, pause, protezioni e raffreddamento finale. Le calibrazioni native mantengono la sequenza originale.
+- Corretto il conflitto con `loop` in Jinja per le macro precedenti, conservando il riconoscimento degli hash precedenti per gli aggiornamenti.
+
+**OrcaSlicer e Spoolman**
+
+- Completata la variante estrusore mancante nei preset autonomi U1 0,4 mm idonei per PLA, PETG, ASA, ABS e TPU. Le varianti esplicite e le configurazioni multiple riconosciute restano invariate.
+- Il mirror può riparare le copie gestite compatibili alla sincronizzazione, mantenendo impostazioni locali e dati PA. I profili estranei alla gestione U1FA non vengono migrati in blocco.
+- Aggiunta una diagnosi esplicita per Spoolman irraggiungibile. Le anteprime identiche riutilizzano la conferma in sospeso. Le richieste di creazione sono serializzate e la ripetizione dell’ultima conferma riuscita nella sessione restituisce la ricevuta.
+
+**Distribuzione e verifiche**
+
+- Windows x64, macOS Intel e Apple Silicon, Linux x86_64, sorgenti e checksum. Verificata la selezione dell’aggiornamento da 2.0.17 e dalle tre RC.
+- 129 test superati su ciascuno dei quattro runner, con Jinja2 obbligatorio nei test di rilascio. Prova fisica RC3 su macOS Intel e U1 2.2.0.262, T2, 220 °C e 20 mm³/s. Salvati PA statico e cinque punti adattivi. Calibratore e macro identici alla stabile.
 
 ### English
 
-- On the verified Snapmaker U1 2.2.0.262 configuration, Adaptive PA keeps the selected target through chained measurements and intermediate wipes. Final cooldown remains enabled.
-- Fixed the Jinja loop in earlier macros. Mirroring handles compatible preset metadata in standard OrcaSlicer. Spoolman reports unreachable services and guards against repeated confirmations.
+**Compatibility and migration**
+
+- Added a protected GUI migration path for Snapmaker U1 build `2.2.0.262_20261207151246` without `BUILD_VERSION`. First-time setup on a completely stock printer remains blocked. Verified hashes, including the custom `print_task_config.py` variant, and an existing include covering the APA macro are required.
+- The original calibrator with the recognized previous 205 macro requires both files to be updated. RC1 or RC2 with macro 220 requires only the calibrator. The RC3 pair is current. Migration on 220 leaves `printer.cfg`, `print_task_config.py`, `purifier.py` and Bespok3D files unchanged.
+- Retained separate checks for Snapmaker 1.5.2, 2.0.0.205 and PAXX 12-21, 12-22 and 12-24. SSH preflight, confirmation, backups of replaced files, per-file atomic writes, SHA-256 verification and rollback on failure remain in place.
+
+**Adaptive PA**
+
+- Ported `CHAIN`, `CHAIN_LAST`, `APA_MEASURE_ONLY`, `APA_STABILIZE` and `FLOW_CHAIN_CLOSE` to the Snapmaker 2.2.0 calibrator. Retained native Standard and High Flow algorithm selection. A native PA reset invalidates previously saved values for restoration.
+- Removed `M104 S170` from intermediate wipes during chained APA measurements. The target stays constant across groups. Motion, fan operation, dwell times, safety checks and final cooldown remain in place. Native calibration keeps its original sequence.
+- Fixed the Jinja `loop` conflict in earlier macros and retained recognition of previous hashes for upgrades.
+
+**OrcaSlicer and Spoolman**
+
+- Filled in missing extruder variant metadata for eligible standalone U1 0.4 mm profiles for PLA, PETG, ASA, ABS and TPU. Explicit variants and recognized multi-entry layouts remain unchanged.
+- Sync can repair compatible managed mirrors while preserving local settings and PA data. There is no bulk migration of unrelated profiles.
+- Added a clear error for unreachable Spoolman services. Identical previews reuse pending confirmations. Creation requests are serialized and repeating the last successful confirmation in the session returns its receipt.
+
+**Distribution and validation**
+
+- Windows x64, macOS Intel and Apple Silicon, Linux x86_64, source and checksums. Verified updater selection from 2.0.17 and all three release candidates.
+- 129 tests passed on each of four runners, with Jinja2 required for release tests. Physical RC3 test on macOS Intel and U1 2.2.0.262, T2 at 220 °C and 20 mm³/s. Static PA and five adaptive points saved. The stable release ships the same calibrator and macro.
 
 ## 2.0.17 — Affidabilità della coda Adaptive PA e del mirror
 
