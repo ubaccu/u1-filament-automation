@@ -28,6 +28,58 @@ def load_flow():
 
 
 class CandidateTest(unittest.TestCase):
+    def test_apa_thermal_sequence(self):
+        f = self.flow
+        del f._measure_k  # exercise real sampling and cleanup, simulate sensors
+        tool = self.objects["extruder2"]
+        f._toolhead.get_extruder.return_value = tool
+        f._printer.is_shutdown.return_value = False
+        f.start_measure_acceleration_time = Mock()
+        coil = self.objects["inductance_coil extruder2"].sensor
+        coil.start_internal_client.return_value.get_samples.return_value = ([], [])
+        f._prepare_phase = Mock()
+        f._extrude_loop = Mock()
+        f._flow_calc_client = Mock()
+
+        def factor(*args, **kwargs):
+            area = .02 - f._prepare_phase.call_args.args[1]
+            return (area, area) if kwargs.get("calc_mode") else area
+
+        def heat(heater, target, *args):
+            self.assertIs(heater, tool.get_heater())
+            heater.target_temp = target
+            trace.append(target)
+
+        def script(commands):
+            for line in commands.splitlines():
+                trace.append(line)
+                if line == "INNER_FLOW_MEASURE_END_BASE_DISCARD":
+                    trace.append(170)
+                if line == "INNER_FLOW_CALIB_END_BASE_DISCARD":
+                    trace.extend([170, 0])
+
+        f._flow_calc_client.calc_flow_factor.side_effect = factor
+        self.heaters.set_temperature.side_effect = heat
+        f._gcode.run_script_from_command.side_effect = script
+        for temp, variant in [(220, "standard"), (235, "high_flow")]:
+            tool.nozzle_volume_type = variant
+            trace = []
+            f._extrude_loop.reset_mock()
+            for cell in range(5):
+                self.command(TEMP=temp, CHAIN_LAST=int(cell == 4), APA_STABILIZE=1.5)
+                if cell < 4:
+                    self.assertNotIn(170, trace)
+                    self.assertNotIn(0, trace)
+            end = trace.index("INNER_FLOW_CALIB_END_BASE_DISCARD")
+            self.assertEqual(trace.count("INNER_FLOW_CALIB_END_BASE_DISCARD"), 1)
+            self.assertEqual(trace[end+1:end+3], [170, 0])
+            self.assertEqual({v for v in trace[:end] if isinstance(v, (int, float))}, {temp})
+            self.assertFalse(any(str(v).startswith(("M104", "M109", "SET_HEATER"))
+                                 for v in trace[:end]))
+            self.assertGreater(f._extrude_loop.call_count, 5)
+            self.assertEqual(trace[:end].count("INNER_DISCARD_FILAMENT_BASE_DISCARD"),
+                             f._extrude_loop.call_count)
+
     @classmethod
     def setUpClass(cls):
         cls.module = load_flow()

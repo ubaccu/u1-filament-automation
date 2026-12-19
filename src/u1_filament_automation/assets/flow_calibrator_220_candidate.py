@@ -427,18 +427,24 @@ class FlowCalibrator(object):
         self._toolhead.manual_move(curpos, slow_v)
 
     def _finish_apa_sample(self, extruder, params):
-        # Do not bypass the native discard/wipe or change its safety waits.
-        self._end_of_measure()
-        if (not params.get("apa_chain_hold") or not self._apa_chain_active
-                or self._apa_owner is not extruder or self._apa_snapshot is None
-                or self._abort_calibration or self._printer.is_shutdown()
-                or self._toolhead.get_extruder() is not extruder):
+        if not params.get("apa_chain_hold"):
+            self._end_of_measure()
             return
-        heater = extruder.get_heater()
-        # Restore only the known standby target, never a heater-off request.
-        if heater.target_temp == 170 and params["temp"] > 170:
-            self._printer.lookup_object("heaters").set_temperature(
-                heater, params["temp"], False)
+        if (not self._apa_chain_active or self._apa_owner is not extruder
+                or self._apa_snapshot is None or self._abort_calibration
+                or self._printer.is_shutdown()
+                or self._toolhead.get_extruder() is not extruder
+                or extruder.get_heater().target_temp != params["temp"]):
+            raise AbortCalibration("APA tool or heater target changed")
+
+        # Snapmaker u1-klipper ec74215de lava/fluidd.cfg:1235-1247.
+        # Keep every mechanical, dwell and fan command in order. Never issue
+        # the intermediate M104 S170. Native final cooldown remains separate.
+        self._gcode.run_script_from_command(
+            "G4\nM106 S255\nG4 P3000\nM107\n"
+            "INNER_CUTOFF_BASE_DISCARD\n"
+            "INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD ACTION=1\n"
+            "INNER_DISCARD_FILAMENT_BASE_DISCARD")
 
     def _measure_k(self, extruder, inductance_coil, k, params, extruder_dir=None):
         accel_client = None
@@ -449,11 +455,7 @@ class FlowCalibrator(object):
             pheaters = self._printer.lookup_object('heaters')
             pheaters.set_temperature(extruder.get_heater(), params['temp'], True)
 
-            # APA/U1FA measurement-only stabilization. Snapmaker's stock per-K
-            # cleanup briefly sets the nozzle target to 170C; after the blocking
-            # return to the requested calibration temperature, allow the melt zone
-            # to settle before sampling the next K. Native FLOW_CALIBRATE remains
-            # unchanged because its stabilization time is zero.
+            # Keep the blocking temperature check and stabilization for each K.
             apa_stabilize_time = float(params.get('apa_stabilize_time', 0.0) or 0.0)
             if apa_stabilize_time > 0.0:
                 self._toolhead.dwell(apa_stabilize_time)
@@ -1356,7 +1358,7 @@ class FlowCalibrator(object):
                         # cleanup is deferred until CHAIN_LAST=1.
                         gcmd.respond_info(
                             "[flow_calibrate] APA CHAIN: intermediate cell complete; "
-                            "stock 2.0.0 per-K cleaning preserved, keeping hotend/calibration active")
+                            "per-K mechanical cleaning preserved, keeping calibration active")
                     else:
                         self._end_of_calibration(extruder)
 
@@ -1386,12 +1388,9 @@ class FlowCalibrator(object):
                 self._abort_reason = None
 
                 if chain_continue:
-                    # Restore the requested target non-blocking so the next cell
-                    # can start immediately while remaining over the discard area.
-                    pheaters.set_temperature(extruder.get_heater(), temperature, False)
-                    gcmd.respond_info(
-                        f"[flow_calibrate] APA CHAIN: target restored to {temperature}C; "
-                        "remaining over discard container")
+                    if not apa_measure_only:
+                        pheaters.set_temperature(extruder.get_heater(), temperature, False)
+                    gcmd.respond_info("[flow_calibrate] APA CHAIN: next cell ready")
                 else:
                     self._gcode.run_script_from_command("MOVE_TO_XY_IDLE_POSITION_EXTRUDER")
                     self._toolhead.wait_moves()

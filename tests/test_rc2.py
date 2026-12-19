@@ -13,13 +13,14 @@ from u1_filament_automation.orca_profile import complete_u1_variant
 class ThermalTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.flow = flow_tests.load_flow()["FlowCalibrator"]
+        cls.module = flow_tests.load_flow()
+        cls.flow = cls.module["FlowCalibrator"]
 
     def setUp(self):
         self.f = f = object.__new__(self.flow)
         self.tool = f._apa_owner = Mock()
         self.heater = self.tool.get_heater.return_value
-        self.heater.target_temp = 170
+        self.heater.target_temp = 220
         f._apa_chain_active = True
         f._apa_snapshot = (self.tool, .01, .04)
         f._abort_calibration = False
@@ -32,36 +33,46 @@ class ThermalTests(unittest.TestCase):
 
     def finish(self, hold=True):
         self.f._finish_apa_sample(self.tool, dict(apa_chain_hold=hold, temp=220))
-        self.f._gcode.run_script_from_command.assert_called_with(
-            "INNER_FLOW_MEASURE_END_BASE_DISCARD")
 
-    def test_restore_after_every_discard(self):
+    def test_hold_during_every_discard(self):
         for _ in range(5):
             self.finish()
-        self.set_temp.assert_called_with(self.heater, 220, False)
-        self.assertEqual(self.set_temp.call_count, 5)
-        self.assertEqual(self.f._gcode.run_script_from_command.call_count, 5)
+        self.set_temp.assert_not_called()
+        scripts = self.f._gcode.run_script_from_command.call_args_list
+        self.assertEqual(len(scripts), 5)
+        for script in scripts:
+            self.assertEqual(script.args[0].splitlines(), [
+                "G4", "M106 S255", "G4 P3000", "M107",
+                "INNER_CUTOFF_BASE_DISCARD",
+                "INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD ACTION=1",
+                "INNER_DISCARD_FILAMENT_BASE_DISCARD"])
+
+    def interrupted(self):
+        with self.assertRaises(self.module["AbortCalibration"]):
+            self.finish()
+        self.set_temp.assert_not_called()
 
     def test_native_abort_shutdown_and_off(self):
         self.finish(False)
-        for temp in (0, 160, 220):
+        for temp in (0, 160, 170, 230):
             self.heater.target_temp = temp
-            self.finish()
-        self.heater.target_temp = 170
+            self.interrupted()
+        self.heater.target_temp = 220
         self.f._abort_calibration = True
-        self.finish()
+        self.interrupted()
         self.f._abort_calibration = False
         self.f._printer.is_shutdown.return_value = True
-        self.finish()
-        self.set_temp.assert_not_called()
+        self.interrupted()
+        self.f._gcode.run_script_from_command.assert_called_once_with(
+            "INNER_FLOW_MEASURE_END_BASE_DISCARD")
 
     def test_wrong_tool_or_invalidated_reset(self):
         self.f._toolhead.get_extruder.return_value = Mock()
-        self.finish()
+        self.interrupted()
         self.f._toolhead.get_extruder.return_value = self.tool
         self.f._apa_snapshot = None
-        self.finish()
-        self.set_temp.assert_not_called()
+        self.interrupted()
+        self.f._gcode.run_script_from_command.assert_not_called()
 
 
 class MirrorTests(unittest.TestCase):
@@ -106,6 +117,10 @@ class MirrorTests(unittest.TestCase):
 
 class RcUpdateTests(unittest.TestCase):
     def test_rc1_upgrade_and_failed_verification(self):
+        for version in ("RC1_220", "RC2_220"):
+            self.check_update(version)
+
+    def check_update(self, version):
         for fail in (True, False):
             with tempfile.TemporaryDirectory() as root:
                 t = printer.Candidate220Sandbox(Path(root))
@@ -115,7 +130,7 @@ class RcUpdateTests(unittest.TestCase):
                 t.path.write_bytes(old)
                 macro = asset("adaptive_pa_macro_220.cfg")
                 t.path_for(printer.ADAPTIVE_PA_MACRO_PATH).write_bytes(macro)
-                with patch.object(printer, "RC1_220", printer.sha256_bytes(old)):
+                with patch.object(printer, version, printer.sha256_bytes(old)):
                     before = printer.inspect_calibrator(t)
                     if fail:
                         with patch.object(printer, "inspect_calibrator", return_value=before):

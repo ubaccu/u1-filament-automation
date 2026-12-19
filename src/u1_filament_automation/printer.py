@@ -39,7 +39,8 @@ V6_SHA256 = "74ff744304657547e513fe74c3d42beb55f35eebd4d8f3e0749f0c7febc089ce"
 # RC1 exact reviewed fingerprints.
 BESPOK_TASK_220 = "0be5458fd178193db428837ab9ec852787048a3b204dc564a8cc056520d34552"
 STOCK_220 = "efcd80b72e14e18a86e3fe6f1691bd013d66298b59f80ea3f6addecbf2a25e83"
-CANDIDATE_220 = "a8009b390757939c2afe5127c3e7fa3f83f82bd09c81b076c878bb4bdcd297ea"
+CANDIDATE_220 = "ea46978e9ddec0833a1b7cdbe495dbf4a55efeed8b2ea87fbb5ae7d260b75b93"
+RC2_220 = "a8009b390757939c2afe5127c3e7fa3f83f82bd09c81b076c878bb4bdcd297ea"
 RC1_220 = "ef3b74dd72914ee4e509c7eaa13082232b924c531621eac12b4d3bfe1233e5c5"
 MACRO_220 = "5d948292511fbcf2ac2d7084a8091de523a8bd71eda58eaf2c34a600f7fb4333"
 ADAPTIVE_PA_MACRO_SHA256 = MACRO_SHA256
@@ -309,8 +310,8 @@ def inspect_calibrator(target: PrinterFileTarget) -> CalibratorStatus:
         ) from exc
     if type(target) in (Candidate220Sandbox, GuiPrinterTarget):
         digest = sha256_bytes(data)
-        if digest in {STOCK_220, RC1_220, CANDIDATE_220}:
-            state = "stock-compatible" if digest in {STOCK_220, RC1_220} else "fw220-installed"
+        if digest in {STOCK_220, RC1_220, RC2_220, CANDIDATE_220}:
+            state = "stock-compatible" if digest in {STOCK_220, RC1_220, RC2_220} else "fw220-installed"
             return CalibratorStatus(path=target.display_path, sha256=digest, state=state)
     return classify_calibrator(data, target.display_path)
 
@@ -373,7 +374,7 @@ def printer_cfg_includes_macro(data: bytes) -> bool:
 
 
 def _setup_assets(target, digest):
-    if type(target) in (Candidate220Sandbox, GuiPrinterTarget) and digest in {STOCK_220, RC1_220, CANDIDATE_220}:
+    if type(target) in (Candidate220Sandbox, GuiPrinterTarget) and digest in {STOCK_220, RC1_220, RC2_220, CANDIDATE_220}:
         return (
             ("flow_calibrator_220_candidate.py", STOCK_220, CANDIDATE_220),
             ("adaptive_pa_macro_220.cfg", MACRO_220, "fw220-installed"),
@@ -390,7 +391,7 @@ def plan_printer_setup(
         from .firmware_compatibility import inspect_firmware
         report = inspect_firmware(target)
         if type(target) is GuiPrinterTarget and report.version == "2.2.0":
-            _verify_rc2(target, report)
+            _verify_rc3(target, report)
         elif not report.live_install_allowed:
             raise PrinterInstallError(report.message)
     calibrator = inspect_calibrator(target)
@@ -415,8 +416,8 @@ def plan_printer_setup(
     if type(target) in (Candidate220Sandbox, GuiPrinterTarget) and expected_macro_state == "fw220-installed":
         if report is not None and report.version != "2.2.0":
             raise PrinterInstallError("Firmware inatteso")
-        if calibrator.sha256 == RC1_220 and macro.sha256 != MACRO_220:
-            raise PrinterInstallError("RC1: macro 220 non verificata")
+        if calibrator.sha256 in {RC1_220, RC2_220} and macro.sha256 != MACRO_220:
+            raise PrinterInstallError("RC: macro 220 non verificata")
         if macro.sha256 == PREVIOUS_MACRO_205_SHA256 and calibrator.sha256 == STOCK_220:
             try:
                 task = target.read_path_bytes(EXTRAS / "print_task_config.py")
@@ -517,10 +518,10 @@ def install_printer_setup(
             writes.append(cfg_write)
 
         if plan.install_calibrator:
-            if plan.calibrator.sha256 == RC1_220:
+            if plan.calibrator.sha256 in {RC1_220, RC2_220}:
                 # The generic transaction records the exact pre-update backup digest.
                 flow_write = target.write_path_atomic(
-                    FLOW_CALIBRATOR_PATH, RC1_220, calibrator_data, installed_sha256)
+                    FLOW_CALIBRATOR_PATH, plan.calibrator.sha256, calibrator_data, installed_sha256)
             else:
                 flow_write = target.install_atomic(stock_sha256, calibrator_data)
             writes.append(flow_write)
@@ -536,9 +537,9 @@ def install_printer_setup(
         rollback_errors: list[str] = []
         if flow_write is not None:
             try:
-                if plan.calibrator.sha256 == RC1_220:
+                if plan.calibrator.sha256 in {RC1_220, RC2_220}:
                     target.restore_path_atomic(FLOW_CALIBRATOR_PATH, flow_write.backup_path,
-                                               installed_sha256, RC1_220)
+                                               installed_sha256, plan.calibrator.sha256)
                 else:
                     target.restore_atomic(flow_write.backup_path, installed_sha256)
             except Exception as rollback_exc:
@@ -1135,7 +1136,7 @@ class GuiPrinterTarget(SSHPrinterTarget):
     """Only the interactive preview/confirmation path may migrate a 220 pair."""
 
 
-RC2_DEPENDENCIES = {
+RC3_DEPENDENCIES = {
     "filament_parameters.py": "c68b5732608ab5bab509db96ef28d9d47bd74d8680afcf07acd5b05d4e19aa26",
     "machine_state_manager.py": "efe5a838325b1dd8fac0541837d4f347ae542a46b9fa30e25950a1a9254e9081",
     "gcode_macro.py": "0c0f14ec0505ea1e33b55d4b146dc2e2eb443eca4a0c1e09a9db6eec652359e7",
@@ -1143,11 +1144,11 @@ RC2_DEPENDENCIES = {
 }
 
 
-def _verify_rc2(target, report):
+def _verify_rc3(target, report):
     from . import __version__
     from .firmware_compatibility import BUILD_VERSION_PATH
-    blocked = "RC2: firmware o coppia calibratore/macro non verificati"
-    if (__version__ != "2.0.18-rc2" or report.full_version != "2.2.0.262_20261207151246"
+    blocked = "RC3: firmware o coppia calibratore/macro non verificati"
+    if (__version__ != "2.0.18-rc3" or report.full_version != "2.2.0.262_20261207151246"
             or report.build_version or report.missing):
         raise PrinterInstallError(blocked)
     try:
@@ -1164,9 +1165,9 @@ def _verify_rc2(target, report):
     except FileNotFoundError as exc:
         raise PrinterInstallError(blocked) from exc
     pair = hashes.get("flow_calibrator.py"), hashes.get("adaptive_pa_macro.cfg")
-    if (pair not in {(STOCK_220, PREVIOUS_MACRO_205_SHA256), (CANDIDATE_220, MACRO_220), (RC1_220, MACRO_220)}
+    if (pair not in {(STOCK_220, PREVIOUS_MACRO_205_SHA256), (CANDIDATE_220, MACRO_220), (RC1_220, MACRO_220), (RC2_220, MACRO_220)}
             or hashes.get("print_task_config.py") != BESPOK_TASK_220
-            or any(hashes.get(k) != v for k, v in RC2_DEPENDENCIES.items())):
+            or any(hashes.get(k) != v for k, v in RC3_DEPENDENCIES.items())):
         raise PrinterInstallError(blocked)
 
 

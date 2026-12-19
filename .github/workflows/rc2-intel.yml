@@ -1,4 +1,4 @@
-name: U1FA RC2 Intel test
+name: U1FA RC3 Intel test
 on:
   push:
     branches: [rc2/intel-220]
@@ -23,7 +23,7 @@ jobs:
       - run: cd dist && shasum -a 256 *.dmg > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: U1FA-RC2-macOS-x86_64
+          name: U1FA-RC3-macOS-x86_64
           path: |
             dist/*.dmg
             dist/SHA256SUMS.txt
