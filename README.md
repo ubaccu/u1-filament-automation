@@ -19,6 +19,13 @@ Manage real filament spools, generate or safely reuse Snapmaker Orca profiles, o
 
 </div>
 
+## 2.0.18
+
+- On the verified Snapmaker U1 2.2.0.262 configuration, Adaptive PA keeps the selected target through chained measurements and intermediate wipes. Final cooldown remains enabled.
+- Fixed the Jinja loop in earlier macros. Mirroring handles compatible preset metadata in standard OrcaSlicer. Spoolman reports unreachable services and guards against repeated confirmations.
+
+Physical candidate test on T2 and macOS Intel. Migration on 2.2.0 requires recognized files and an existing include. See [Snapmaker U1 2.2.0.262](docs/FIRMWARE_COMPATIBILITY.md).
+
 ---
 
 ## What is U1FA?

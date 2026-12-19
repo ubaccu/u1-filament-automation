@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.18
+
+### Italiano
+
+- Su Snapmaker U1 2.2.0.262 con configurazione verificata, Adaptive PA mantiene il target durante le misure concatenate e le pulizie intermedie. Il raffreddamento finale resta attivo.
+- Corretto il ciclo Jinja nelle macro precedenti. Il mirror gestisce i metadati dei profili compatibili in OrcaSlicer standard. Spoolman segnala il servizio irraggiungibile e protegge dalle conferme ripetute.
+
+### English
+
+- On the verified Snapmaker U1 2.2.0.262 configuration, Adaptive PA keeps the selected target through chained measurements and intermediate wipes. Final cooldown remains enabled.
+- Fixed the Jinja loop in earlier macros. Mirroring handles compatible preset metadata in standard OrcaSlicer. Spoolman reports unreachable services and guards against repeated confirmations.
+
 ## 2.0.17 — Affidabilità della coda Adaptive PA e del mirror
 
 - La coda Adaptive PA attende fino a 90 secondi tra due bobine solo durante la transizione post-calibrazione riconosciuta. Non attende in presenza di una stampa attiva o di altri stati non sicuri e non salta il controllo finale di inattività.

@@ -391,7 +391,7 @@ def plan_printer_setup(
         from .firmware_compatibility import inspect_firmware
         report = inspect_firmware(target)
         if type(target) is GuiPrinterTarget and report.version == "2.2.0":
-            _verify_rc3(target, report)
+            _verify_fw220(target, report)
         elif not report.live_install_allowed:
             raise PrinterInstallError(report.message)
     calibrator = inspect_calibrator(target)
@@ -417,7 +417,7 @@ def plan_printer_setup(
         if report is not None and report.version != "2.2.0":
             raise PrinterInstallError("Firmware inatteso")
         if calibrator.sha256 in {RC1_220, RC2_220} and macro.sha256 != MACRO_220:
-            raise PrinterInstallError("RC: macro 220 non verificata")
+            raise PrinterInstallError("Migrazione: macro 220 non verificata")
         if macro.sha256 == PREVIOUS_MACRO_205_SHA256 and calibrator.sha256 == STOCK_220:
             try:
                 task = target.read_path_bytes(EXTRAS / "print_task_config.py")
@@ -1136,7 +1136,7 @@ class GuiPrinterTarget(SSHPrinterTarget):
     """Only the interactive preview/confirmation path may migrate a 220 pair."""
 
 
-RC3_DEPENDENCIES = {
+FW220_DEPENDENCIES = {
     "filament_parameters.py": "c68b5732608ab5bab509db96ef28d9d47bd74d8680afcf07acd5b05d4e19aa26",
     "machine_state_manager.py": "efe5a838325b1dd8fac0541837d4f347ae542a46b9fa30e25950a1a9254e9081",
     "gcode_macro.py": "0c0f14ec0505ea1e33b55d4b146dc2e2eb443eca4a0c1e09a9db6eec652359e7",
@@ -1144,11 +1144,11 @@ RC3_DEPENDENCIES = {
 }
 
 
-def _verify_rc3(target, report):
+def _verify_fw220(target, report):
     from . import __version__
     from .firmware_compatibility import BUILD_VERSION_PATH
-    blocked = "RC3: firmware o coppia calibratore/macro non verificati"
-    if (__version__ != "2.0.18-rc3" or report.full_version != "2.2.0.262_20261207151246"
+    blocked = "Firmware 2.2.0: firmware o coppia calibratore/macro non verificati"
+    if (__version__ != "2.0.18" or report.full_version != "2.2.0.262_20261207151246"
             or report.build_version or report.missing):
         raise PrinterInstallError(blocked)
     try:
@@ -1167,7 +1167,7 @@ def _verify_rc3(target, report):
     pair = hashes.get("flow_calibrator.py"), hashes.get("adaptive_pa_macro.cfg")
     if (pair not in {(STOCK_220, PREVIOUS_MACRO_205_SHA256), (CANDIDATE_220, MACRO_220), (RC1_220, MACRO_220), (RC2_220, MACRO_220)}
             or hashes.get("print_task_config.py") != BESPOK_TASK_220
-            or any(hashes.get(k) != v for k, v in RC3_DEPENDENCIES.items())):
+            or any(hashes.get(k) != v for k, v in FW220_DEPENDENCIES.items())):
         raise PrinterInstallError(blocked)
 
 

@@ -8,6 +8,15 @@ This guide describes the protected setup of **U1FA AutoPA Mod** on the Snapmaker
 - the macro `/home/lava/printer_data/config/adaptive_pa_macro.cfg`;
 - the corresponding include in `printer.cfg`, only when required.
 
+## 2.2.0.262 · U1FA 2.0.18
+
+`VERSION=2.2.0` · `FULLVERSION=2.2.0.262_20261207151246` · no `BUILD_VERSION` file. GUI only, with an existing APA include and verified component hashes, including custom `print_task_config.py` (SHA-256 `0be5458fd178193db428837ab9ec852787048a3b204dc564a8cc056520d34552`). Other configurations, including clean installs, remain blocked. Do not install customizations to bypass this check.
+
+- Stock calibrator and recognized previous 205 macro → replace both after confirmation.
+- RC1 or RC2 with macro 220 → calibrator only. RC3 with macro 220 → no writes.
+- No changes to `printer.cfg`, `print_task_config.py`, `purifier.py` or Bespok3D files. Earlier firmware paths can create or update the macro and add a missing include if the macro is not loaded.
+- Replaced files receive adjacent backups (`.U1FA_BACKUP_…`), SHA-256 verification and attempted rollback on failure. Rollback removes newly created files only if their hashes still match.
+
 ## Before you start
 
 The printer must be completely idle. Do not run setup or recovery during a print or while a calibration is active.

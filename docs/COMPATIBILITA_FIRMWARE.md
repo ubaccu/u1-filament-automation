@@ -2,6 +2,17 @@
 
 **Italiano** | [English](FIRMWARE_COMPATIBILITY.md)
 
+## 2.2.0.262 · U1FA 2.0.18
+
+`VERSION=2.2.0` · `FULLVERSION=2.2.0.262_20261207151246` · file `BUILD_VERSION` assente. Solo GUI, con include APA già presente e hash dei componenti verificati, incluso il file personalizzato `print_task_config.py` (SHA-256 `0be5458fd178193db428837ab9ec852787048a3b204dc564a8cc056520d34552`). Altre configurazioni, comprese installazioni pulite, restano bloccate. Non installare personalizzazioni per aggirare il controllo.
+
+- Calibratore originale e macro 205 precedente riconosciuta → sostituzione di entrambi dopo conferma.
+- RC1 o RC2 con macro 220 → solo calibratore. RC3 con macro 220 → nessuna scrittura.
+- Nessuna modifica a `printer.cfg`, `print_task_config.py`, `purifier.py` o ai file Bespok3D. Sui firmware precedenti l’installer può creare o aggiornare la macro e aggiungere l’include se manca e la macro non risulta caricata.
+- Backup dei file sostituiti accanto agli originali (`.U1FA_BACKUP_…`), verifica SHA-256 e tentativo di rollback in caso di errore. Un file creato viene rimosso durante il rollback solo se corrisponde all’hash previsto.
+
+Prova fisica RC3 su T2, eSUN PLA BASE PINK, 220 °C, 20 mm³/s, macOS Intel. Le simulazioni sulle altre testine non certificano prove fisiche.
+
 Un aggiornamento firmware Snapmaker può sostituire o modificare:
 
 - `/home/lava/klipper/klippy/extras/flow_calibrator.py`;

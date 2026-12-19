@@ -2,6 +2,10 @@
 
 **Italiano** | [English](APP_UPDATES.md)
 
+## 2.0.18
+
+Il canale stabile propone il pacchetto della piattaforma con SHA-256. Dopo l’aggiornamento dell’app, verifica la stampante dalla GUI. La coppia RC3 è già aggiornata.
+
 U1FA controlla in sottofondo le release pubbliche del progetto quando si avvia. Il controllo riguarda esclusivamente l'applicazione installata sul computer: **non interroga, non aggiorna e non riavvia il firmware della Snapmaker U1**.
 
 Se la schermata iniziale viene aperta mentre il controllo è ancora in corso, la Home si aggiorna automaticamente al termine. Non è necessario premere **Controlla ora** per sapere se esiste una nuova versione; il pulsante resta disponibile soltanto per forzare manualmente un nuovo controllo.

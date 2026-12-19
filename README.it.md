@@ -19,6 +19,13 @@ Gestisce bobine reali, genera o riutilizza in sicurezza i profili Snapmaker Orca
 
 </div>
 
+## 2.0.18
+
+- Su Snapmaker U1 2.2.0.262 con configurazione verificata, Adaptive PA mantiene il target durante le misure concatenate e le pulizie intermedie. Il raffreddamento finale resta attivo.
+- Corretto il ciclo Jinja nelle macro precedenti. Il mirror gestisce i metadati dei profili compatibili in OrcaSlicer standard. Spoolman segnala il servizio irraggiungibile e protegge dalle conferme ripetute.
+
+Verifica fisica della candidata su T2 e macOS Intel. La migrazione 2.2.0 richiede file e include già riconosciuti. Vedi [Snapmaker U1 2.2.0.262](docs/COMPATIBILITA_FIRMWARE.md).
+
 ---
 
 ## Cos'è U1FA?
