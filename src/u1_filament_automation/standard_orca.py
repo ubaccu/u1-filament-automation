@@ -7,7 +7,7 @@ import os
 import tempfile
 import time
 import threading
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -38,11 +38,18 @@ class StandardOrcaMirrorPlan:
     can_import_pa: bool = False
     can_keep_local: bool = False
     keep_local: bool = False
+    suggested_alias: str = ""
+    original_sha256: str = ""
+    original_name: str = ""
+    account_dir: Path | None = None
+    confirmed_alias: str = ""
 
     def to_dict(self) -> dict:
 
         payload = asdict(self)
         payload.pop("merged_json")
+        payload.pop("account_dir")
+        payload.pop("confirmed_alias")
         payload["source_path"] = str(self.source_path)
         payload["target_path"] = str(self.target_path)
         return payload
@@ -147,6 +154,8 @@ def _load_state(target_dir: Path) -> dict[str, dict[str, str]]:
                 "target_sha256": str(value.get("target_sha256", "")),
                 "baseline": value.get("baseline", ""),
                 "kept_pa": value.get("kept_pa"),
+                "original_name": value.get("original_name", ""),
+
             }
     return result
 
@@ -345,11 +354,76 @@ def _merge_profile(baseline, source, target, kept_pa=None):
     return merged, ""
 
 
+def _preset_catalog(target_dir: Path) -> dict[Path, set[str]]:
+    """Index the user namespace and loaded spooler bundle, following no links."""
+    base = target_dir / "base"
+    local = target_dir.parent / "_local"
+    bundle = local / "spooler"
+    folders = [target_dir, base]
+    if local.is_symlink() or bundle.is_symlink() or base.is_symlink():
+        raise StandardOrcaMirrorError("Cartella preset simbolica")
+    metadata = bundle / "bundle_metadata.json"
+    if metadata.is_symlink():
+        raise StandardOrcaMirrorError("Metadati bundle simbolici")
+    if metadata.is_file():
+        try:
+            manifest = json.loads(metadata.read_bytes())
+        except (ValueError, OSError):
+            manifest = None
+        if isinstance(manifest, dict):
+            folders.extend((bundle / "filament", bundle / "filament/base"))
+    catalog = {}
+    for folder in folders:
+        if folder.is_symlink() or folder.parent.is_symlink():
+            raise StandardOrcaMirrorError("Cartella preset simbolica")
+        for path in folder.glob("*.json"):
+            names = {path.stem}
+            if not path.is_symlink():
+                try:
+                    data = json.loads(path.read_bytes())
+                    if isinstance(data, dict):
+                        if isinstance(data.get("name"), str):
+                            names.add(data["name"])
+                        if data.get("inherits", "") == "":
+                            names.update(name.partition("@")[0].rstrip() for name in tuple(names))
+                except (ValueError, OSError):
+                    pass
+            # A matching filename still reserves the name if the JSON is unreadable.
+            catalog[path] = {name.casefold() for name in names}
+    return catalog
+
+
+def _preset_matches(catalog: dict[Path, set[str]], name: str) -> set[Path]:
+    # Native detached filament aliases omit the @printer suffix.
+    alias = name.partition("@")[0].rstrip().casefold()
+    return {path for path, names in catalog.items()
+            if alias in names or name.casefold() in names
+            or path.stem.casefold() == safe_filename(name).casefold()}
+
+
+def _free_alias(catalog, state, original):
+    for number in range(1, 1000):
+        suffix = " (U1FA)" if number == 1 else f" (U1FA {number})"
+        name = original.partition("@")[0].rstrip() + suffix
+        if not _preset_matches(catalog, name) and f"{safe_filename(name)}.json".casefold() not in state:
+            return name
+    return ""
+
+
+def _target_profile_bytes(data: bytes, original: str, target: str) -> bytes:
+    if original == target:
+        return data
+    payload = json.loads(data)
+    payload["name"] = target
+    payload["filament_settings_id"] = [target]
+    return (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode()
+
+
 def plan_standard_orca_mirror(
     source_dir: Path,
     target_dir: Path,
     profile_name: str,
-    *, import_pa: bool = False, keep_local: bool = False,
+    *, import_pa: bool = False, keep_local: bool = False, confirmed_alias: str = "",
 ) -> StandardOrcaMirrorPlan:
     source_dir = source_dir.expanduser().resolve()
     target_dir = target_dir.expanduser().resolve()
@@ -374,10 +448,53 @@ def plan_standard_orca_mirror(
     internal = payload.get("name") if isinstance(payload, dict) else None
     if isinstance(internal, str) and profile_names_equivalent(profile_name, internal):
         profile_name = internal
-    source_bytes = _portable_profile_bytes(source_path, profile_name)
-    source_hash = _sha256(source_bytes)
+    original = profile_name
+    source_bytes = _portable_profile_bytes(source_path, original)
+    original_sha256 = _sha256(source_bytes)
+    state = _load_state(target_dir)
+    target_path = target_dir / f"{safe_filename(original)}.json"
+    compatible = json.loads(source_bytes).get("compatible_printers")
+    scoped = (target_dir.name == "filament" and target_dir.parent.parent.name == "user"
+              and isinstance(compatible, list) and bool(compatible)
+              and all(isinstance(name, str) and name.startswith("Snapmaker U1 ") for name in compatible))
+    if scoped:
+        catalog = _preset_catalog(target_dir)
+        aliases = {entry["profile_name"] for entry in state.values()
+                   if entry.get("original_name") == original and entry["profile_name"] != original}
+        if len(aliases) > 1:
+            raise StandardOrcaMirrorError("Più alias registrati per lo stesso profilo")
+        mapped = next(iter(aliases), original)
+        candidates = _preset_matches(catalog, mapped)
+        own = {path for path in candidates if path.parent in (target_dir, target_dir / "base")
+               and path.stem == safe_filename(mapped)
+               and (path.name.casefold() in state
+                    or (not path.is_symlink() and path.read_bytes() == source_bytes))}
+        if candidates - own or len(own) > 1:
+            alternative = _free_alias(catalog, state, original)
+            if not confirmed_alias or not alternative or confirmed_alias != alternative or mapped != original:
+                return StandardOrcaMirrorPlan(
+                    original, source_path, target_path, _sha256(source_bytes), "", "blocked",
+                    "Nome o alias già occupato in OrcaSlicer",
+                    suggested_alias=alternative if mapped == original else "")
+            mapped = alternative
+            own = set()
+        elif confirmed_alias:
+            raise StandardOrcaMirrorError("La collisione è cambiata. Riapri l’anteprima.")
+        profile_name = mapped
+        target_path = next(iter(own), target_dir / "base" / f"{safe_filename(mapped)}.json")
+    elif confirmed_alias:
+        raise StandardOrcaMirrorError("Conferma alias non applicabile")
+    source_bytes = _target_profile_bytes(source_bytes, original, profile_name)
+    return replace(
+        _plan_target(source_path, target_path, profile_name, source_bytes, state,
+                     import_pa=import_pa, keep_local=keep_local),
+        original_name=original, account_dir=target_dir if scoped else None,
+        original_sha256=original_sha256 if confirmed_alias else "",
+        confirmed_alias=confirmed_alias)
 
-    target_path = target_dir / f"{safe_filename(profile_name)}.json"
+
+def _plan_target(source_path, target_path, profile_name, source_bytes, state, *, import_pa, keep_local):
+    source_hash = _sha256(source_bytes)
     if target_path.is_symlink():
         return StandardOrcaMirrorPlan(
             profile_name,
@@ -389,7 +506,6 @@ def plan_standard_orca_mirror(
             "Il profilo destinazione è un link simbolico",
         )
 
-    state = _load_state(target_dir)
     key = target_path.name.casefold()
     record = state.get(key)
 
@@ -573,7 +689,20 @@ def _apply_mirror(plan: StandardOrcaMirrorPlan) -> StandardOrcaMirrorPlan:
     if plan.action == "blocked":
         raise StandardOrcaMirrorError(plan.reason or "Mirror Orca bloccato")
 
-    source_bytes = _portable_profile_bytes(plan.source_path, plan.profile_name)
+    account = plan.account_dir or plan.target_path.parent
+    if plan.account_dir is not None:
+        catalog = _preset_catalog(account)
+        if _preset_matches(catalog, plan.profile_name) - {plan.target_path}:
+            raise StandardOrcaMirrorError("Il catalogo dei preset è cambiato dopo l’anteprima")
+        if plan.confirmed_alias:
+            current = plan_standard_orca_mirror(plan.source_path.parent, account,
+                                                plan.original_name, confirmed_alias=plan.confirmed_alias)
+            if (current.action != "create" or current.target_path != plan.target_path
+                    or current.original_sha256 != plan.original_sha256):
+                raise StandardOrcaMirrorError("Il catalogo dei preset è cambiato dopo l’anteprima")
+    original = plan.original_name or plan.profile_name
+    source_bytes = _target_profile_bytes(_portable_profile_bytes(plan.source_path, original),
+                                        original, plan.profile_name)
     current_source_hash = _sha256(source_bytes)
     if current_source_hash != plan.source_sha256:
         raise StandardOrcaMirrorError(
@@ -581,10 +710,14 @@ def _apply_mirror(plan: StandardOrcaMirrorPlan) -> StandardOrcaMirrorPlan:
         )
 
     target_dir = plan.target_path.parent
-    state = _load_state(target_dir)
+    state = _load_state(account)
     key = plan.target_path.name.casefold()
 
     if plan.action == "create":
+        info_path = plan.target_path.with_suffix(".info")
+        if info_path.is_symlink() or info_path.exists():
+            raise StandardOrcaMirrorError("Metadati .info preesistenti. Creazione bloccata.")
+        target_dir.mkdir(exist_ok=True)
         try:
             with plan.target_path.open("xb") as handle:
                 handle.write(source_bytes)
@@ -627,19 +760,13 @@ def _apply_mirror(plan: StandardOrcaMirrorPlan) -> StandardOrcaMirrorPlan:
         kept_pa = None
     state[key] = {
         "kept_pa": kept_pa,
+        "original_name": plan.original_name or plan.profile_name,
         "profile_name": plan.profile_name,
         "source_sha256": current_source_hash,
         "target_sha256": final_hash,
         "baseline": source_bytes.decode("utf-8"),
     }
-    _write_state(target_dir, state)
+    _write_state(account, state)
 
-    return StandardOrcaMirrorPlan(
-        plan.profile_name,
-        plan.source_path,
-        plan.target_path,
-        current_source_hash,
-        final_hash,
-        "unchanged",
-        "Mirror Orca Slicer verificato",
-    )
+    return replace(plan, source_sha256=current_source_hash, target_sha256=final_hash,
+                   action="unchanged", reason="Mirror Orca Slicer verificato")

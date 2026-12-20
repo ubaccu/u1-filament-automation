@@ -592,6 +592,26 @@ class CalibrationController:
         except StandardOrcaMirrorError as exc:
             raise GUIError(str(exc)) from exc
 
+    def confirm_mirror_alias(self, name: str, alias: str, source_hash: str) -> None:
+        with self._lock:
+            if self._job.state in ACTIVE_CALIBRATION_STATES:
+                raise GUIError("Attendere la fine della calibrazione in corso")
+            if not any(profile_names_equivalent(name, item.profile_name) for item in self._profiles):
+                raise GUIError("Profilo non presente nell’inventario")
+        if not self.real_orca_dir or not self.standard_orca_dir:
+            raise GUIError("Cartelle Snapmaker Orca / OrcaSlicer non disponibili")
+        try:
+            preview = plan_standard_orca_mirror(self.real_orca_dir, self.standard_orca_dir, name)
+            if not alias or alias != preview.suggested_alias or source_hash != preview.source_sha256:
+                raise GUIError("Il profilo è cambiato. Riapri l’anteprima del mirror.")
+            plan = plan_standard_orca_mirror(
+                self.real_orca_dir, self.standard_orca_dir, name, confirmed_alias=alias)
+            if plan.original_sha256 != source_hash:
+                raise GUIError("Il profilo è cambiato. Riapri l’anteprima del mirror.")
+            apply_standard_orca_mirror(plan)
+        except StandardOrcaMirrorError as exc:
+            raise GUIError(str(exc)) from exc
+
     def link_spooler_profiles(self, client: SpoolmanClient, inventory: SpoolmanInventory) -> list[str]:
         """Link exact portable U1FA profiles to their unique Spoolman filament."""
         if self.real_orca_dir is None or self.standard_orca_dir is None:
@@ -1133,7 +1153,7 @@ class CalibrationController:
                     "Non creare di nuovo la bobina; aggiornare la pagina iniziale e riprovare la sincronizzazione."
                 ) from exc
             spooler_notice = ""
-            if mirror and spooler_linking_enabled(mirror.target_path.parent, updated_inventory.url):
+            if mirror and spooler_linking_enabled(self.standard_orca_dir, updated_inventory.url):
                 try:
                     with self._spooler_link_lock:
                         merges = client.ensure_preset_link_field()
@@ -2176,6 +2196,14 @@ def _standard_orca_page(
                        f'<input type="hidden" name="source_hash" value="{plan.source_sha256}">'
                        f'<input type="hidden" name="target_hash" value="{plan.target_sha256}">'
                        f'<button type="submit">{label}</button></form>')
+        if plan.suggested_alias:
+            label = _tr(language, "Conferma creazione come", "Confirm creation as")
+            reason += (f'<form method="post" action="/standard-orca/confirm-alias">'
+                       f'<input type="hidden" name="token" value="{token}">'
+                       f'<input type="hidden" name="profile" value="{html.escape(plan.profile_name, quote=True)}">'
+                       f'<input type="hidden" name="source_hash" value="{plan.source_sha256}">'
+                       f'<input type="hidden" name="alias" value="{html.escape(plan.suggested_alias, quote=True)}">'
+                       f'<button type="submit">{label} {html.escape(plan.suggested_alias)}</button></form>')
         rows.append(
             f'<li><strong>{html.escape(plan.profile_name)}</strong> — '
             f'<span class="{cls}">{html.escape(labels.get(plan.action, plan.action))}</span>{reason}</li>'
@@ -2889,6 +2917,13 @@ def _handler(controller: CalibrationController, token: str):
                             "Explicit confirmation missing: mirror not enabled",
                         ))
                     controller.enable_standard_orca_mirror()
+                    self.send_response(303)
+                    self.send_header("Location", "/standard-orca")
+                    self.end_headers()
+                    return
+                if path == "/standard-orca/confirm-alias":
+                    controller.confirm_mirror_alias(values.get("profile", ""), values.get("alias", ""),
+                                                    values.get("source_hash", ""))
                     self.send_response(303)
                     self.send_header("Location", "/standard-orca")
                     self.end_headers()

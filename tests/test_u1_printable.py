@@ -50,7 +50,7 @@ class U1PrintableTests(unittest.TestCase):
             root = Path(d)
             src, dst = root / "Snapmaker_Orca/user/default/filament", root / "OrcaSlicer/user/default/filament"
             src.mkdir(parents=True); dst.mkdir(parents=True)
-            a, z = src / "Test U1.json", dst / "Test U1.json"
+            a, z = src / "Test U1.json", dst / "base/Test U1.json"
             a.write_text(json.dumps(self.profile()))
             apply_standard_orca_mirror(plan_standard_orca_mirror(src, dst, "Test U1"))
             self.assertNotIn("filament_printable", json.loads(a.read_bytes()))
@@ -86,7 +86,7 @@ class U1PrintableTests(unittest.TestCase):
                 (source / (name + ".json")).write_bytes(original)
                 _write_new_profile(direct, system, name, base, "Test", "FFFFFF")
                 apply_standard_orca_mirror(plan_standard_orca_mirror(source, mirror, name))
-                for folder in (direct, mirror):
+                for folder in (direct, mirror / "base"):
                     result = json.loads((folder / (name + ".json")).read_bytes())
                     mask = int(result["filament_printable"][0])
                     self.assertEqual(mask, expected)
