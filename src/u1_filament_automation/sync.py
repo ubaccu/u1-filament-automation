@@ -9,7 +9,7 @@ from typing import Any
 
 from .models import SpoolmanInventory
 from .orca_profile_discovery import PLA_BASIC_U1, U1_PRESET_ALIASES
-from .orca_profile import ProfileMaterializationError, build_detached_profile_payload
+from .orca_profile import ProfileMaterializationError, build_detached_profile_payload, complete_u1_variant, complete_standard_u1_printable
 
 
 @dataclass(frozen=True)
@@ -621,6 +621,11 @@ def _write_new_profile(
         color,
         _base_version(base_file),
     )
+    # Snapmaker Orca remains untouched; only standard Orca destinations need this.
+    if (user_dir.name == "filament" and user_dir.parent.parent.name == "user"
+            and user_dir.parent.parent.parent.name == "OrcaSlicer"):
+        complete_u1_variant(payload)
+        complete_standard_u1_printable(payload)
     serialized = json.dumps(payload, indent=4, ensure_ascii=False) + "\n"
     json.loads(serialized)
 

@@ -13,7 +13,7 @@ from typing import Literal
 
 from .pa_profile import PAProfileError, find_profile_path
 from .sync import safe_filename, default_system_dir
-from .orca_profile import ProfileMaterializationError, flatten_filament_profile, complete_u1_variant
+from .orca_profile import ProfileMaterializationError, flatten_filament_profile, complete_u1_variant, complete_standard_u1_printable
 from .profile_equivalence import profile_names_equivalent
 
 
@@ -240,8 +240,11 @@ def _portable_profile_bytes(path: Path, profile_name: str) -> bytes:
         effective["filament_settings_id"] = [profile_name]
         effective["name"] = profile_name
         complete_u1_variant(effective)
+        complete_standard_u1_printable(effective)
         return (json.dumps(effective, ensure_ascii=False, indent=2) + "\n").encode()
-    if complete_u1_variant(payload) or rename or moved_vendor:
+    variant_added = complete_u1_variant(payload)
+    printable_added = complete_standard_u1_printable(payload)
+    if variant_added or printable_added or rename or moved_vendor:
         payload["filament_settings_id"] = [profile_name]
         payload["name"] = profile_name
         return (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode()
@@ -307,6 +310,23 @@ def _merge_profile(baseline, source, target, kept_pa=None):
     for group in groups:
         old, new, local = (tuple(profile.get(k, _MISSING) for k in group)
                            for profile in (baseline, source, target))
+        if group == ("filament_printable",):
+            if "filament_printable" in target:
+                # A changed source may newly restrict the destination. Do not
+                # silently retain a broader permission or rewrite a local mask.
+                if new != old and local != new and new[0] is not _MISSING:
+                    try:
+                        a, b = new[0], local[0]
+                        if (not isinstance(a, list) or not isinstance(b, list)
+                                or len(a) != 1 or len(b) != 1
+                                or not all(0 <= int(v[0]) <= 15 for v in (a, b))
+                                or int(b[0]) & ~int(a[0])):
+                            return None, "filament_printable"
+                    except (TypeError, ValueError):
+                        return None, "filament_printable"
+                continue
+            if source.get("filament_printable") == ["15"] and not complete_standard_u1_printable(dict(target)):
+                continue
         if group == ("filament_extruder_variant",) and (
             target.get("inherits") or target.get("compatible_printers") != source.get("compatible_printers")
             or target.get("filament_type") != source.get("filament_type")
@@ -430,10 +450,6 @@ def plan_standard_orca_mirror(
 
     if record.get("profile_name") != profile_name:
         return result("blocked", "Identità del profilo mirror cambiata")
-    if (not import_pa and record["target_sha256"] == target_hash
-            and record["source_sha256"] == record["target_sha256"]):
-        return result("update")
-
     source = json.loads(source_bytes)
     try:
         target = json.loads(target_bytes)
@@ -444,6 +460,13 @@ def plan_standard_orca_mirror(
             or target.get("filament_settings_id") not in (None, [profile_name])
             or target.get("filament_id", source.get("filament_id")) != source.get("filament_id")):
         return result("blocked", "Identità del profilo OrcaSlicer cambiata")
+    if (not import_pa and record["target_sha256"] == target_hash
+            and record["source_sha256"] == record["target_sha256"]
+            and ("filament_printable" not in target or
+                 target.get("filament_printable") == source.get("filament_printable"))
+            and (source.get("filament_printable") != ["15"] or
+                 "filament_printable" in target or complete_standard_u1_printable(dict(target)))):
+        return result("update")
 
     if import_pa:
         if not _has_calibrated_pa(source):

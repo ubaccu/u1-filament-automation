@@ -116,6 +116,29 @@ def complete_u1_variant(payload):
     return True
 
 
+def complete_standard_u1_printable(payload: dict[str, Any]) -> bool:
+    """Declare four stock U1 Standard heads on a detached, unrestricted preset."""
+    printers = payload.get("compatible_printers")
+    if (
+        "filament_printable" in payload
+        or payload.get("inherits")
+        or payload.get("type") not in (None, "filament")
+        or not isinstance(printers, list)
+        or not printers
+        or any(not isinstance(name, str) or name.split(" - ", 1)[0] !=
+               "Snapmaker U1 (0.4 nozzle)" for name in printers)
+        or payload.get("compatible_printers_condition") not in (None, "")
+        or payload.get("filament_type") not in (["PLA"], ["PETG"], ["ASA"], ["ABS"])
+        or payload.get("filament_is_support") not in (None, ["0"], [0], [False])
+        or payload.get("filament_extruder_compatibility") not in (None, ["0"], [0])
+        or payload.get("filament_extruder_variant") != ["Direct Drive Standard"]
+        or payload.get("filament_self_index") not in (None, ["1"], [1])
+    ):
+        return False
+    payload["filament_printable"] = ["15"]
+    return True
+
+
 def build_detached_profile_payload(
     base_file: Path,
     profile_name: str,
