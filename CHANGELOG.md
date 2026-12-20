@@ -1,5 +1,63 @@
 # Changelog
 
+## 2.0.21
+
+### Italiano
+
+- **Mirror bidirezionale opzionale.** Sincronizza le impostazioni condivise dei preset U1FA verificati fra Snapmaker Orca e OrcaSlicer standard. Funziona con **Sincronizza ora** e con il monitor. Se lo stesso parametro cambia in modo diverso nei due slicer, i valori restano intatti e il conflitto viene segnalato.
+- **Aggiornamento dalla 2.0.20.** Se il mirror è già attivo, ora può propagare anche da OrcaSlicer verso Snapmaker Orca. Prima dell’aggiornamento chiudi gli slicer, conserva una copia dei preset e disattiva il mirror se non vuoi la sincronizzazione bidirezionale.
+- **Compatibilità dei preset.** Riconosce alias e preset già gestiti, anche in `filament/base`, e segnala le collisioni senza creare doppioni automaticamente. Per i preset ereditati U1 0,4 mm verificati, sincronizza solo i parametri espliciti della variante Standard supportati; non riscrive High Flow, PA, identificativi o maschere esplicite.
+- **PLA Silk e multicolore.** La creazione verifica una base PLA per Snapmaker U1 0,4 mm prima di scrivere. Non usa più la base Silk generica riservata ad A250/A350; non riscrive automaticamente i preset esistenti.
+- **Verifica Spoolman.** Distingue collegamenti corretti, errati, non verificabili e ambigui anche con il collegamento automatico a Spooler disattivato. La riparazione richiede conferma esplicita, backup e rilettura. Non è necessario eliminare bobine archiviate o vecchi record.
+- **Firmware e Adaptive PA invariati.** Mantiene il percorso protetto per la build Snapmaker 2.2.0 già supportata, con le verifiche di compatibilità e la conferma esistenti. Non introduce un aggiornamento del firmware.
+
+### English
+
+- **Optional bidirectional mirroring.** Syncs shared settings for verified U1FA presets between Snapmaker Orca and standard OrcaSlicer, from **Sync now** or the monitor. Conflicting edits to the same setting are reported without overwriting either value.
+- **Upgrading from 2.0.20.** An already enabled mirror can now propagate edits back from OrcaSlicer to Snapmaker Orca. Close both slicers and back up your presets before upgrading. Disable mirroring if you do not want bidirectional synchronization.
+- **Preset compatibility.** Recognizes aliases and already managed presets, including those in `filament/base`, and reports collisions without automatically creating duplicates. For verified inherited U1 0.4 mm presets, only supported explicit Standard-variant settings are synced; High Flow, PA, identifiers and explicit masks are not rewritten.
+- **Silk and multicolor PLA.** Creation verifies a Snapmaker U1 0.4 mm PLA base before writing. It no longer selects the generic A250/A350 Silk base and does not automatically rewrite existing presets.
+- **Spoolman link audit.** Reports correct, incorrect, unverifiable and ambiguous links even when automatic Spooler linking is off. Repairs require explicit confirmation, backup and readback. Archived spools and old records do not need to be removed.
+- **No firmware or Adaptive PA algorithm changes.** The established protected setup path for the supported Snapmaker 2.2.0 build keeps the existing compatibility checks and confirmation.
+
+macOS Intel and Apple Silicon, Windows x64, Linux x86_64, corresponding source and SHA-256 checksums. The macOS application is signed ad hoc and is not notarized.
+
+## 2.0.21-RC6 (test)
+
+### Italiano
+
+- I nuovi preset Silk e PLA multicolore per Snapmaker U1 usano una base PLA verificata per la U1 da 0,4 mm. La base Silk generica riservata ad A250/A350 non è più accettata. I preset già esistenti non vengono riscritti automaticamente.
+
+### English
+
+- New Silk and multicolor PLA presets for Snapmaker U1 use a PLA base verified for the 0.4 mm U1. The generic A250/A350 Silk base is no longer accepted for this route. Existing presets are not rewritten automatically.
+
+## 2.0.21-RC5 (test)
+
+### Italiano
+
+- Per i preset PLA U1 0,4 mm ereditati già associati e verificabili, il mirror controlla la base Orca effettiva e sincronizza soltanto le modifiche esplicite della variante Standard. L’iscrizione iniziale conserva i valori distinti e non riscrive High Flow, PA, identificatori o maschere.
+- La verifica manuale Spoolman è disponibile anche quando il collegamento automatico a Spooler è disattivato.
+
+### English
+
+- For previously tracked U1 0.4 mm PLA inherited presets with verifiable provenance, the mirror checks the actual Orca stock parent and syncs only explicit edits to the Standard variant. Initial enrollment keeps each side’s values and does not rewrite High Flow, PA, identifiers, or masks.
+- The manual Spoolman link audit is available when automatic Spooler linking is disabled.
+
+## 2.0.21-RC4 (test)
+
+### Italiano
+
+- Mirror opzionale bidirezionale per i profili U1FA già verificati. Le impostazioni condivise modificate in uno slicer vengono propagate nell’altro; modifiche incompatibili vengono segnalate senza sovrascriverle.
+- Il monitor ricontrolla i profili esistenti anche senza nuove bobine. Firmware e algoritmo di calibrazione invariati.
+- Verifica dei collegamenti Spoolman con esiti distinti per collegamenti corretti, errati, ambigui e non verificabili.
+
+### English
+
+- Optional bidirectional mirroring for verified U1FA profiles. Shared settings edited in one slicer propagate to the other; conflicting edits are reported without being overwritten.
+- The monitor rechecks existing profiles even when there are no new spools. Firmware and the calibration algorithm are unchanged.
+- Spoolman link audit distinguishes correct, incorrect, ambiguous and unverifiable links.
+
 ## 2.0.20
 
 ### Italiano

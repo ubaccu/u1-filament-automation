@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 
-from .orca_profile_discovery import U1_PRESET_ALIASES
+from .orca_profile_discovery import PLA_SILK_BASE_NAMES, U1_PRESET_ALIASES
 
 
 class ProfileMaterializationError(RuntimeError):
@@ -76,6 +76,39 @@ def flatten_filament_profile(
     # vendor/type/colour matcher to consider it.
     merged.pop("inherits", None)
     return merged
+
+
+def is_u1_silk_payload(payload: dict[str, Any]) -> bool:
+    """Verify effective compatibility without rewriting a system preset's scope."""
+    printers = payload.get("compatible_printers")
+    return (
+        payload.get("filament_type") == ["PLA"]
+        and not payload.get("compatible_printers_condition")
+        and isinstance(printers, list)
+        and bool(printers)
+        and all(isinstance(name, str) and name.split(" - ", 1)[0] ==
+                "Snapmaker U1 (0.4 nozzle)" for name in printers)
+    )
+
+
+def resolve_u1_silk_profile(system_dir: Path) -> Path:
+    """Prefer nozzle-specific Silk, then verified aliases from older bundles."""
+    for name in PLA_SILK_BASE_NAMES:
+        path = system_dir / f"{name}.json"
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            payload = flatten_filament_profile(path)
+        except ProfileMaterializationError:
+            continue
+        if is_u1_silk_payload(payload):
+            return path
+    raise ProfileMaterializationError(
+        "Nessuna base PLA Silk verificata per Snapmaker U1 (ugello 0,4 mm); "
+        "non uso un profilo per altre stampanti. / "
+        "No verified PLA Silk base for Snapmaker U1 (0.4 mm nozzle); "
+        "a profile for other printers will not be used."
+    )
 
 
 def filament_identity_name(profile_name: str) -> str:

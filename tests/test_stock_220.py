@@ -76,6 +76,15 @@ class StockSetup(unittest.TestCase):
         self.assertEqual(p.sha256_bytes(self.fs.read_bytes()), p.CANDIDATE_220)
         self.assertFalse(self.plan(True).changes_required)
 
+    def test_packaged_stable_version_is_authorized_but_other_versions_are_not(self):
+        for version in ("2.0.21-rc6", "2.0.22"):
+            with self.subTest(version=version), patch("u1_filament_automation.__version__", version):
+                with self.assertRaises(p.PrinterInstallError):
+                    self.plan()
+        with patch("u1_filament_automation.__version__", "2.0.21"):
+            self.assertTrue(self.plan().install_calibrator)
+        self.assert_original()
+
     def test_existing_glob_no_duplicate(self):
         self.write(CFG, b"[include *.cfg]\n" + CONFIG)
         self.assertFalse(self.plan().update_printer_cfg)

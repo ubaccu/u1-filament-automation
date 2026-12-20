@@ -7,6 +7,12 @@ from pathlib import Path
 
 PLA_BASIC_U1 = "Snapmaker PLA Basic @U1"
 PLA_BASIC_U1_04 = f"{PLA_BASIC_U1} 0.4 nozzle"
+PLA_SILK_U1_04 = "Snapmaker PLA Silk @U1 0.4 nozzle"
+PLA_SILK_BASE_NAMES = (
+    PLA_SILK_U1_04,
+    "Snapmaker PLA Silk @U1",
+    "Snapmaker PLA Silk",
+)
 U1_PRESET_ALIASES = {
     PLA_BASIC_U1: PLA_BASIC_U1_04,
     "Snapmaker PLA SnapSpeed @U1": "Snapmaker PLA SnapSpeed @U1 0.4 nozzle",
@@ -93,14 +99,6 @@ def _exact_alias(profile: str, expected: str) -> bool:
     if profile.casefold() == expected.casefold():
         return True
 
-    # Snapmaker has shipped the PLA Silk profile both with and without @U1.
-    silk_aliases = {
-        "snapmaker pla silk",
-        "snapmaker pla silk @u1",
-    }
-    if profile.casefold() in silk_aliases and expected.casefold() in silk_aliases:
-        return True
-
     # U1FA targets Snapmaker U1 with a 0.4 mm nozzle. Some Snapmaker Orca
     # resource bundles expose ASA/ABS as nozzle-specific child presets while
     # the validated logical base remains "... @U1". Treat the 0.4-mm child as
@@ -159,6 +157,16 @@ def recommend_installed_profile(
     expected = expected_profile.strip()
     if not expected:
         return ProfileRecommendation("", None, "unavailable")
+
+    if expected.casefold() in {name.casefold() for name in PLA_SILK_BASE_NAMES}:
+        # Import here because profile flattening already uses our alias table.
+        from .orca_profile import ProfileMaterializationError, resolve_u1_silk_profile
+
+        try:
+            profile = resolve_u1_silk_profile(system_dir).stem
+        except ProfileMaterializationError:
+            return ProfileRecommendation(expected, None, "unavailable")
+        return ProfileRecommendation(expected, profile, "exact", (profile,))
 
     profiles = installed_snapmaker_profiles(system_dir)
     for profile in profiles:

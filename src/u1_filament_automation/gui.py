@@ -90,6 +90,8 @@ from .spoolman import (
     plan_spool_creation,
 )
 from .profile_equivalence import profile_names_equivalent
+from .spooler_repair import LinkCheck, LinkRepair, audit_links, backup_repairs, plan_repairs
+from .orca_profile import ProfileMaterializationError
 from .sync import _filament_for_spool, base_profile_path, default_system_dir, sync_profiles
 from .update import (
     DEFAULT_GITHUB_REPOSITORY,
@@ -469,6 +471,7 @@ class CalibrationController:
         self._lock = threading.Lock()
         self._creation_lock = threading.Lock()
         self._spooler_link_lock = threading.Lock()
+        self._link_repair_preview: tuple[str, str, Path, Path, dict[int, LinkRepair]] | None = None
         self._setup_lock = threading.Lock()
         self._job = JobSnapshot("idle", "Pronto")
         self.legacy_mac_sync_loaded = _legacy_mac_sync_loaded()
@@ -592,6 +595,77 @@ class CalibrationController:
         except StandardOrcaMirrorError as exc:
             raise GUIError(str(exc)) from exc
 
+    def confirm_mirror_alias(self, name: str, alias: str, source_hash: str) -> None:
+        with self._lock:
+            if self._job.state in ACTIVE_CALIBRATION_STATES:
+                raise GUIError("Attendere la fine della calibrazione in corso")
+            if not any(profile_names_equivalent(name, item.profile_name) for item in self._profiles):
+                raise GUIError("Profilo non presente nell’inventario")
+        if not self.real_orca_dir or not self.standard_orca_dir:
+            raise GUIError("Cartelle Snapmaker Orca / OrcaSlicer non disponibili")
+        try:
+            preview = plan_standard_orca_mirror(self.real_orca_dir, self.standard_orca_dir, name)
+            if not alias or alias != preview.suggested_alias or source_hash != preview.source_sha256:
+                raise GUIError("Il profilo è cambiato. Riapri l’anteprima del mirror.")
+            plan = plan_standard_orca_mirror(
+                self.real_orca_dir, self.standard_orca_dir, name, confirmed_alias=alias)
+            if plan.original_sha256 != source_hash:
+                raise GUIError("Il profilo è cambiato. Riapri l’anteprima del mirror.")
+            apply_standard_orca_mirror(plan)
+        except StandardOrcaMirrorError as exc:
+            raise GUIError(str(exc)) from exc
+
+    def preview_link_repairs(self) -> tuple[str, tuple[LinkCheck, ...], bool]:
+        with self._spooler_link_lock:
+            self._link_repair_preview = None
+            client = self._spoolman_client()
+            source, target = self.real_orca_dir, self.standard_orca_dir
+            if source is None or target is None or not self.standard_orca_mirror_is_enabled():
+                raise GUIError(_tr(self.language(), "Abilita il mirror prima della verifica.",
+                                   "Enable mirroring before checking links."))
+            checks = audit_links(client.inventory(), source, target)
+            repairs = {entry.filament_id: entry.repair
+                       for entry in checks if entry.repair is not None}
+            supported = bool(repairs) and client.supports_preset_link_repair()
+            if not supported:
+                return "", checks, False
+            ticket = secrets.token_urlsafe(24)
+            self._link_repair_preview = (ticket, client.base_url, source, target, repairs)
+            return ticket, checks, True
+
+    def apply_link_repairs(self, ticket: str, selected: set[int], confirmed: bool):
+        with self._spooler_link_lock:
+            lang = self.language()
+            if not confirmed or not selected:
+                raise GUIError(_tr(lang, "Seleziona almeno un collegamento e conferma.",
+                                   "Select at least one link and confirm."))
+            preview = self._link_repair_preview
+            client = self._spoolman_client()
+            if (not preview or not secrets.compare_digest(ticket, preview[0])
+                    or client.base_url != preview[1] or self.real_orca_dir != preview[2]
+                    or self.standard_orca_dir != preview[3] or not selected.issubset(preview[4])
+                    or not self.standard_orca_mirror_is_enabled()):
+                raise GUIError(_tr(lang, "Anteprima scaduta. Ripeti la verifica.",
+                                   "Preview expired. Check links again."))
+            self._link_repair_preview = None
+            repairs = [preview[4][key] for key in sorted(selected)]
+            if not client.supports_preset_link_repair():
+                raise GUIError(_tr(lang, "Il server non supporta la correzione protetta.",
+                                   "The server does not support protected repairs."))
+            fresh = plan_repairs(client.inventory(), preview[2], preview[3])
+            if any(fresh.get(item.filament_id) != item for item in repairs):
+                raise GUIError(_tr(lang, "Preset o collegamenti cambiati. Ripeti la verifica.",
+                                   "Presets or links changed. Check them again."))
+            backup = backup_repairs(self.sandbox_dir / "spooler-link-backups", preview[1], repairs)
+            results = {}
+            for item in repairs:
+                try:
+                    results[item.filament_id] = client.replace_preset_link(
+                        item.filament_id, item.current_raw, item.proposed)
+                except (ServiceError, OSError, ValueError):
+                    results[item.filament_id] = "unverified"
+            return backup, results
+
     def link_spooler_profiles(self, client: SpoolmanClient, inventory: SpoolmanInventory) -> list[str]:
         """Link exact portable U1FA profiles to their unique Spoolman filament."""
         if self.real_orca_dir is None or self.standard_orca_dir is None:
@@ -659,7 +733,7 @@ class CalibrationController:
             return apply_standard_orca_mirror(plan)
         except StandardOrcaMirrorError as exc:
             raise GUIError(
-                f"Profilo Snapmaker Orca aggiornato, ma mirror Orca Slicer fallito: {exc}"
+                f"Sincronizzazione profilo Orca non riuscita / Orca profile sync failed: {exc}"
             ) from exc
 
     def monitor_snapshot(self) -> ProfileMonitorSnapshot:
@@ -861,11 +935,21 @@ class CalibrationController:
                 updated,
             )
         self._managed_profiles = updated
-        if self._standard_orca_mirror_enabled:
-            for action in report.actions:
-                if action.status in {"created", "repaired"}:
-                    self._mirror_standard_orca_profile(action.profile_name)
-        if (self._standard_orca_mirror_enabled and self.standard_orca_dir
+        mirror_errors = []
+        with self._lock:
+            mirror_names = tuple(item.profile_name for item in self._profiles)
+            calibrating = self._job.state in ACTIVE_CALIBRATION_STATES
+        if self._standard_orca_mirror_enabled and not calibrating:
+            # Files can be edited in either slicer even when Spoolman inventory
+            # has not changed. The planner checks both copies and no-op hashes.
+            recent = (action.profile_name for action in report.actions
+                      if action.status in {"created", "repaired"})
+            for name in dict.fromkeys((*recent, *mirror_names)):
+                try:
+                    self._mirror_standard_orca_profile(name)
+                except (GUIError, OSError, ValueError):
+                    mirror_errors.append(name)
+        if (self._standard_orca_mirror_enabled and not calibrating and self.standard_orca_dir
                 and spooler_linking_enabled(self.standard_orca_dir, inventory.url)):
             with self._spooler_link_lock:
                 self.link_spooler_profiles(self._spoolman_client(), inventory)
@@ -873,7 +957,18 @@ class CalibrationController:
             action.profile_name for action in report.actions if action.status == "created"
         )
         now = time.strftime("%H:%M:%S")
-        if created:
+        if mirror_errors:
+            names = ", ".join(mirror_errors[:3]) + ("…" if len(mirror_errors) > 3 else "")
+            self._set_monitor(ProfileMonitorSnapshot(
+                "partial",
+                f"Mirror Orca da verificare per {len(mirror_errors)} profili ({names}). "
+                "Consulta l’anteprima OrcaSlicer standard.",
+                f"Review Orca mirroring for {len(mirror_errors)} profiles ({names}). "
+                "See the standard OrcaSlicer preview.",
+                created,
+                now,
+            ))
+        elif created:
             names = ", ".join(created)
             self._set_monitor(ProfileMonitorSnapshot(
                 "created",
@@ -1043,6 +1138,18 @@ class CalibrationController:
                 "Spoolman non raggiungibile. Verifica Docker, il servizio Spoolman e l’indirizzo configurato. Nessuna bobina creata.",
                 "Cannot reach Spoolman. Check Docker, the Spoolman service and the configured address. No spool was created.")) from exc
 
+    def _validate_spool_creation_base(self, base: str) -> None:
+        no_write = _tr(self.language(), "Nessun dato scritto in Spoolman.",
+                       "No data written to Spoolman.")
+        try:
+            available = base_profile_path(self.system_dir, base).is_file()
+        except ProfileMaterializationError as exc:
+            raise GUIError(f"{exc} {no_write}") from exc
+        if not available:
+            not_found = _tr(self.language(), "Profilo base Snapmaker non trovato",
+                            "Snapmaker base profile not found")
+            raise GUIError(f"{not_found}: {base}. {no_write}")
+
     def prepare_spool_creation(
         self,
         request: NewSpoolRequest,
@@ -1060,12 +1167,7 @@ class CalibrationController:
             plan = plan_spool_creation(inventory, request)
         except ValueError as exc:
             raise GUIError(str(exc)) from exc
-        base_path = base_profile_path(self.system_dir, plan.base_profile)
-        if not base_path.is_file():
-            raise GUIError(
-                f"Profilo base Snapmaker non trovato: {plan.base_profile}. "
-                "Nessun dato verrà scritto in Spoolman."
-            )
+        self._validate_spool_creation_base(plan.base_profile)
         prepared = PreparedSpoolCreation(
             ticket=secrets.token_urlsafe(32),
             plan=plan,
@@ -1095,12 +1197,7 @@ class CalibrationController:
                 current_plan = plan_spool_creation(inventory, prepared.plan.request)
             except ValueError as exc:
                 raise GUIError(str(exc)) from exc
-            base_path = base_profile_path(self.system_dir, current_plan.base_profile)
-            if not base_path.is_file():
-                raise GUIError(
-                    f"Profilo base Snapmaker non trovato: {current_plan.base_profile}. "
-                    "Nessun dato scritto in Spoolman."
-                )
+            self._validate_spool_creation_base(current_plan.base_profile)
             with self._lock:
                 if self._pending_creation is None or self._pending_creation.ticket != ticket:
                     raise GUIError("Anteprima cambiata / Preview changed")
@@ -1133,7 +1230,7 @@ class CalibrationController:
                     "Non creare di nuovo la bobina; aggiornare la pagina iniziale e riprovare la sincronizzazione."
                 ) from exc
             spooler_notice = ""
-            if mirror and spooler_linking_enabled(mirror.target_path.parent, updated_inventory.url):
+            if mirror and spooler_linking_enabled(self.standard_orca_dir, updated_inventory.url):
                 try:
                     with self._spooler_link_lock:
                         merges = client.ensure_preset_link_field()
@@ -1920,7 +2017,7 @@ def _home(
     error_box = "" if not error else f'<p class="warn">{html.escape(error)}</p>'
     monitor = controller.monitor_snapshot()
     monitor_message = monitor.message_en if language == "en" else monitor.message_it
-    monitor_class = "warn" if monitor.state == "error" else "ok"
+    monitor_class = "warn" if monitor.state in {"error", "partial"} else "ok"
     monitor_heading = _tr(
         language,
         "Sincronizzazione automatica in attesa" if monitor.state == "error" else "Sincronizzazione automatica attiva",
@@ -2150,7 +2247,14 @@ def _standard_orca_page(
         "blocked": _tr(language, "bloccato", "blocked"),
     }
     rows = []
+    synced_rows = []
     for plan in plans:
+        label = labels.get(plan.action, plan.action)
+        if plan.action == "update" and getattr(plan, "source_merged_json", None) is not None:
+            label = (_tr(language, "da unire in entrambi gli slicer", "merge into both slicers")
+                     if plan.merged_json is not None else "OrcaSlicer → Snapmaker Orca")
+        elif plan.action == "update":
+            label = "Snapmaker Orca → OrcaSlicer"
         cls = "warn" if plan.action == "blocked" else ("ok" if plan.action == "unchanged" else "muted")
         reason = "" if not plan.reason else f"<br><span class=\"muted\">{html.escape(plan.reason)}</span>"
         if plan.action == "unchanged":
@@ -2176,16 +2280,29 @@ def _standard_orca_page(
                        f'<input type="hidden" name="source_hash" value="{plan.source_sha256}">'
                        f'<input type="hidden" name="target_hash" value="{plan.target_sha256}">'
                        f'<button type="submit">{label}</button></form>')
-        rows.append(
+        if plan.suggested_alias:
+            label = _tr(language, "Conferma creazione come", "Confirm creation as")
+            disclosure = _tr(language, "Alias alternativo", "Alternative alias")
+            reason += (f'<details><summary>{disclosure}</summary>'
+                       f'<form method="post" action="/standard-orca/confirm-alias">'
+                       f'<input type="hidden" name="token" value="{token}">'
+                       f'<input type="hidden" name="profile" value="{html.escape(plan.profile_name, quote=True)}">'
+                       f'<input type="hidden" name="source_hash" value="{plan.source_sha256}">'
+                       f'<input type="hidden" name="alias" value="{html.escape(plan.suggested_alias, quote=True)}">'
+                       f'<button type="submit">{label} {html.escape(plan.suggested_alias)}</button></form></details>')
+        (synced_rows if plan.action == "unchanged" else rows).append(
             f'<li><strong>{html.escape(plan.profile_name)}</strong> — '
-            f'<span class="{cls}">{html.escape(labels.get(plan.action, plan.action))}</span>{reason}</li>'
+            f'<span class="{cls}">{html.escape(label)}</span>{reason}</li>'
         )
 
     details = ""
     if preview_error:
         details = f'<p class="warn">{html.escape(preview_error)}</p>'
-    elif rows:
-        details = f"<ul>{''.join(rows)}</ul>"
+    elif rows or synced_rows:
+        details = f"<ul>{''.join(rows)}</ul>" if rows else ""
+        if synced_rows:
+            summary = _tr(language, "Profili già sincronizzati", "Up-to-date profiles")
+            details += f"<details><summary>{summary} ({len(synced_rows)})</summary><ul>{''.join(synced_rows)}</ul></details>"
     else:
         details = f'<p class="muted">{_tr(language, "Nessun profilo U1FA da sincronizzare al momento.", "No U1FA profiles to synchronize right now.")}</p>'
 
@@ -2197,17 +2314,26 @@ def _standard_orca_page(
 <button>{_tr(language, 'Sincronizza ora', 'Sync now')}</button></form>
 <form method="post" action="/standard-orca/disable">
 <input type="hidden" name="token" value="{token}">
-<label><input style="width:auto" type="checkbox" name="confirm" value="yes" required> {_tr(language, 'Confermo di voler disattivare gli aggiornamenti automatici verso Orca Slicer standard', 'I confirm that I want to disable automatic updates to standard Orca Slicer')}</label>
+<label><input style="width:auto" type="checkbox" name="confirm" value="yes" required> {_tr(language, 'Confermo di voler disattivare gli aggiornamenti automatici in entrambe le direzioni', 'I confirm that I want to disable automatic updates in both directions')}</label>
 <p><button class="secondary" type="submit">{_tr(language, 'Disattiva mirror', 'Disable mirror')}</button></p></form>"""
     else:
         blocked = not any(plan.action != "blocked" for plan in plans)
         disabled = " disabled" if blocked or preview_error else ""
         action = f"""<form method="post" action="/standard-orca/enable">
 <input type="hidden" name="token" value="{token}">
-<label><input style="width:auto" type="checkbox" name="confirm" value="yes" required> {_tr(language, 'Confermo di voler creare e mantenere copie protette dei profili U1FA anche in Orca Slicer standard', 'I confirm that I want to create and maintain protected copies of U1FA profiles in standard Orca Slicer')}</label>
+<label><input style="width:auto" type="checkbox" name="confirm" value="yes" required> {_tr(language, 'Confermo di voler sincronizzare i profili U1FA nelle due direzioni', 'I confirm that I want to sync U1FA profiles in both directions')}</label>
 <p><button class="danger" type="submit"{disabled}>{_tr(language, 'Abilita mirror Orca Slicer', 'Enable Orca Slicer mirror')}</button></p></form>"""
 
     if enabled:
+        # Manual read-only audit is useful with or without automatic Spooler links.
+        audit_note = _tr(language,
+                         "La verifica manuale non attiva Spooler e non modifica i collegamenti.",
+                         "The manual check does not enable Spooler or change any links.")
+        action += f"""<form method="post" action="/standard-orca/check-links">
+<input type="hidden" name="token" value="{token}">
+<button type="submit">{_tr(language, 'Verifica tutti i collegamenti', 'Check all filament links')}</button>
+<p class="muted">{audit_note}</p></form>"""
+
         linked = spooler_linking_enabled(target, controller.spoolman_url or "")
         label = (_tr(language, "Disattiva collegamento automatico Spooler", "Disable automatic Spooler links")
                  if linked else _tr(language, "Collega automaticamente i filamenti a Spooler", "Automatically link filaments to Spooler"))
@@ -2217,16 +2343,11 @@ def _standard_orca_page(
 <button type="submit">{label}</button>
 </form>"""
 
-        if linked:
-            action += f"""<form method="post" action="/standard-orca/link-spooler">
-<input type="hidden" name="token" value="{token}"><input type="hidden" name="enable" value="1">
-<button>{_tr(language, 'Verifica tutti i collegamenti', 'Check all filament links')}</button></form>"""
-
     body = f"""<h1>{_tr(language, 'Orca Slicer standard', 'Standard Orca Slicer')}</h1>
 <div class="card">{error_box}
 <p><strong>{_tr(language, 'Stato', 'Status')}:</strong> <span class="{status_class}">{status}</span><br>
 <strong>{_tr(language, 'Cartella rilevata', 'Detected folder')}:</strong><br><code>{html.escape(str(target))}</code></p>
-<p class="muted">{_tr(language, 'Snapmaker Orca resta lo slicer principale di U1FA. Questa funzione è opzionale e copia soltanto profili U1FA completamente materializzati. Il mirror conserva le modifiche locali e segnala i conflitti sullo stesso parametro.', 'Snapmaker Orca remains U1FA’s primary slicer. This feature is optional and copies only fully materialized U1FA profiles. Local edits are preserved and conflicting changes to the same setting are flagged.')}</p>
+<p class="muted">{_tr(language, 'Snapmaker Orca resta il riferimento per creare i profili e per la calibrazione. Il mirror opzionale sincronizza le impostazioni condivise dei profili U1FA verificati in entrambe le direzioni. I conflitti sullo stesso parametro non vengono sovrascritti.', 'Snapmaker Orca remains the reference for profile creation and calibration. Optional mirroring syncs shared settings for verified U1FA profiles in both directions. Conflicting edits to the same setting are not overwritten.')}</p>
 {details}
 {action}
 <p><a class="button secondary" href="/">{_tr(language, 'Torna alla schermata iniziale', 'Return to home')}</a></p></div>"""
@@ -2235,6 +2356,65 @@ def _standard_orca_page(
         body,
         language=language,
     )
+
+
+def _link_repair_page(ticket, checks, repair_supported, token, language):
+    title = _tr(language, "Verifica tutti i collegamenti", "Check all filament links")
+    groups = {
+        "incorrect": _tr(language, "Collegamenti errati", "Incorrect links"),
+        "ambiguous": _tr(language, "Collegamenti ambigui", "Ambiguous links"),
+        "unverifiable": _tr(language, "Collegamenti non verificabili", "Unverifiable links"),
+        "correct": _tr(language, "Collegamenti corretti", "Correct links"),
+    }
+    reasons = {
+        "missing_link": _tr(language, "Collegamento mancante o non leggibile.",
+                            "Link is missing or unreadable."),
+        "incomplete_identity": _tr(language, "Nome, produttore o materiale non verificabili.",
+                                   "Name, vendor or material could not be verified."),
+        "unverified_preset": _tr(language, "Nessun preset U1FA verificato per questo filamento.",
+                                 "No verified U1FA preset for this filament."),
+        "ambiguous_identity": _tr(language, "Più corrispondenze possibili. Nessuna correzione proposta.",
+                                   "Multiple possible matches. No repair proposed."),
+    }
+    sections = []
+    for status, label in groups.items():
+        rows = []
+        for item in checks:
+            if item.status != status:
+                continue
+            line = f'#{item.filament_id} · <strong>{html.escape(item.name)}</strong>'
+            if item.current:
+                line += f' · {html.escape(item.current)}'
+            if item.proposed and status == "incorrect":
+                line += f' → <strong>{html.escape(item.proposed)}</strong>'
+            if item.reason:
+                line += f' · {reasons[item.reason]}'
+            if repair_supported and item.repair is not None:
+                line = (f'<label><input type="checkbox" style="width:auto"'
+                        f' name="repair_{item.filament_id}" value="yes"> {line}</label>')
+            rows.append(f"<li>{line}</li>")
+        if rows:
+            sections.append(f"<section><h2>{label} ({len(rows)})</h2><ul>{''.join(rows)}</ul></section>")
+    body = "".join(sections)
+    if not checks:
+        body = _tr(language, "Nessun filamento da verificare in Spoolman.",
+                   "There are no Spoolman filaments to check.")
+    if repair_supported:
+        confirm = _tr(language, "Confermo la correzione dei collegamenti selezionati",
+                      "I confirm the selected link repairs")
+        button = _tr(language, "Correggi selezionati", "Repair selected")
+        body = f"""<form method="post" action="/standard-orca/repair-links">
+<input type="hidden" name="token" value="{html.escape(token, quote=True)}">
+<input type="hidden" name="ticket" value="{html.escape(ticket, quote=True)}">
+{body}
+<label><input type="checkbox" style="width:auto" name="confirm" value="yes" required> {confirm}</label>
+<p><button type="submit">{button}</button></p></form>"""
+    elif any(item.status == "incorrect" for item in checks):
+        note = _tr(language, "La correzione richiede Spoolman 0.22 o successivo e il campo preset di tipo testo.",
+                   "Repair requires Spoolman 0.22 or later and a text preset field.")
+        body = f"<p>{note}</p>{body}"
+    return _page(title, f'<h1>{title}</h1>{body}<p><a href="/standard-orca">OrcaSlicer</a></p>',
+                 language=language)
 
 
 def _connections_form(
@@ -2893,6 +3073,13 @@ def _handler(controller: CalibrationController, token: str):
                     self.send_header("Location", "/standard-orca")
                     self.end_headers()
                     return
+                if path == "/standard-orca/confirm-alias":
+                    controller.confirm_mirror_alias(values.get("profile", ""), values.get("alias", ""),
+                                                    values.get("source_hash", ""))
+                    self.send_response(303)
+                    self.send_header("Location", "/standard-orca")
+                    self.end_headers()
+                    return
                 if path in {"/standard-orca/sync", "/standard-orca/import-pa", "/standard-orca/keep-local"}:
                     if not controller.standard_orca_mirror_is_enabled():
                         raise GUIError("Abilitare il mirror Orca Slicer")
@@ -2925,6 +3112,33 @@ def _handler(controller: CalibrationController, token: str):
                     self.send_response(303)
                     self.send_header("Location", "/standard-orca")
                     self.end_headers()
+                    return
+                if path in {"/standard-orca/check-links", "/standard-orca/repair-links"}:
+                    try:
+                        if path.endswith("/check-links"):
+                            ticket, checks, supported = controller.preview_link_repairs()
+                            self._send(_link_repair_page(ticket, checks, supported, token, language))
+                        else:
+                            selected = {int(key[7:]) for key, value in values.items()
+                                        if key.startswith("repair_") and value == "yes"}
+                            backup, results = controller.apply_link_repairs(
+                                values.get("ticket", ""), selected, values.get("confirm") == "yes")
+                            labels = {
+                                "verified": _tr(language, "aggiornato e verificato", "updated and verified"),
+                                "changed": _tr(language, "valore cambiato, saltato", "value changed, skipped"),
+                                "unverified": _tr(language, "esito non verificato, ripeti il controllo",
+                                                 "result unverified, check links again"),
+                            }
+                            rows = "".join(f"<li>#{key} · {labels[value]}</li>"
+                                           for key, value in results.items())
+                            title = _tr(language, "Risultato della correzione", "Repair result")
+                            self._send(_page(title, f'<h1>{title}</h1><ul>{rows}</ul>'
+                                             f'<p>Backup · <code>{html.escape(str(backup))}</code></p>'
+                                             '<p><a href="/standard-orca">OrcaSlicer</a></p>',
+                                             language=language))
+                    except (ServiceError, OSError, StandardOrcaMirrorError) as exc:
+                        raise GUIError(_tr(language, "Verifica o scrittura Spoolman non riuscita.",
+                                           "Spoolman check or write failed.")) from exc
                     return
                 if path == "/standard-orca/link-spooler":
                     if not controller.standard_orca_mirror_is_enabled():
