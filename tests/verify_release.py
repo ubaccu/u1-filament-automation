@@ -4,19 +4,19 @@ from pathlib import Path
 
 from u1_filament_automation import __version__, update
 
-assert __version__ == "2.0.19"
+assert __version__ == "2.0.20"
 base = "https://github.com/ubaccu/u1-filament-automation/releases"
 assets = []
-for path in Path.cwd().glob("U1-Filament-Automation-v2.0.19-*"):
+for path in Path.cwd().glob("U1-Filament-Automation-v2.0.20-*"):
     digest = sha256(path.read_bytes()).hexdigest()
     assets.append(dict(name=path.name, digest="sha256:" + digest,
                        size=path.stat().st_size,
-                       browser_download_url=f"{base}/download/v2.0.19/{path.name}"))
-release = dict(tag_name="v2.0.19", html_url=base + "/tag/v2.0.19", assets=assets)
+                       browser_download_url=f"{base}/download/v2.0.20/{path.name}"))
+release = dict(tag_name="v2.0.20", html_url=base + "/tag/v2.0.20", assets=assets)
 selected = set()
 for system, arch in (("Darwin", "arm64"), ("Darwin", "x86_64"),
                      ("Linux", "x86_64"), ("Windows", "AMD64")):
-    for old in ("2.0.17", "2.0.18", "2.0.19-rc1"):
+    for old in ("2.0.17", "2.0.18", "2.0.19"):
         info = update.select_update([release], old, update.update_channel_for_version(old),
                                     system, arch)
         assert info.version == __version__

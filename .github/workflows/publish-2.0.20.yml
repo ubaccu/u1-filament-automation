@@ -1,9 +1,9 @@
-name: U1FA 2.0.19
+name: U1FA 2.0.20
 on:
   push:
-    branches: [release/2.0.19, main]
+    branches: [release/2.0.20]
     paths:
-      - ".github/workflows/publish-2.0.19.yml"
+      - ".github/workflows/publish-2.0.20.yml"
       - "src/**"
       - "tests/**"
       - "packaging/**"
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   source:
-    if: github.ref == 'refs/heads/release/2.0.19'
+    if: github.ref == 'refs/heads/release/2.0.20'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +35,7 @@ jobs:
             arch: x86_64
           - runner: macos-15
             arch: arm64
-    if: github.ref == 'refs/heads/release/2.0.19'
+    if: github.ref == 'refs/heads/release/2.0.20'
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +53,7 @@ jobs:
           packaging/macos/build_dmg.sh
           hdiutil verify dist/*.dmg
           app="dist/U1 Filament Automation.app/Contents"
-          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = 2.0.19
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = 2.0.20
           icon=$(plutil -extract CFBundleIconFile raw "$app/Info.plist")
           test -s "$app/Resources/$icon"
           lipo "$app/MacOS/U1 Filament Automation" -verify_arch "$U1FA_ARCH"
@@ -64,7 +64,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    if: github.ref == 'refs/heads/release/2.0.19'
+    if: github.ref == 'refs/heads/release/2.0.20'
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -96,7 +96,7 @@ jobs:
           if-no-files-found: error
 
   linux:
-    if: github.ref == 'refs/heads/release/2.0.19'
+    if: github.ref == 'refs/heads/release/2.0.20'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -125,7 +125,7 @@ jobs:
 
 
   verify:
-    if: github.ref == 'refs/heads/release/2.0.19'
+    if: github.ref == 'refs/heads/release/2.0.20'
     needs: [source, macos, windows, linux]
     runs-on: ubuntu-22.04
     steps:
@@ -144,7 +144,7 @@ jobs:
           files=(*)
           test "${#files[@]}" = 5
           for suffix in Linux-x86_64.AppImage macOS-arm64.dmg macOS-x86_64.dmg Source.zip Windows-x64-Setup.exe; do
-            test -s "U1-Filament-Automation-v2.0.19-$suffix"
+            test -s "U1-Filament-Automation-v2.0.20-$suffix"
           done
           unzip -tq *Source.zip
           unzip -p *Source.zip '*/SOURCE_RELEASE_INFO.txt' | grep -F "$GITHUB_SHA"
@@ -154,35 +154,26 @@ jobs:
           cat SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Verified-2.0.19
+          name: Verified-2.0.20
           path: release-assets/*
           if-no-files-found: error
 
   publish:
-    if: github.ref == 'refs/heads/main'
+    needs: verify
+    if: github.ref == 'refs/heads/release/2.0.20'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
-      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - id: build
-        run: |
-          set -euo pipefail
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/publish-2.0.19.yml/runs?branch=release%2F2.0.19&head_sha=$GITHUB_SHA&status=success&event=push" --jq '.workflow_runs[0].id // empty')
-          echo "run=$run" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
-        if: steps.build.outputs.run != ''
         with:
-          github-token: ${{ github.token }}
-          run-id: ${{ steps.build.outputs.run }}
-          name: Verified-2.0.19
+          name: Verified-2.0.20
           path: release-assets
-      - if: steps.build.outputs.run != ''
-        run: |
+      - run: |
           set -euo pipefail
-          (cd release-assets && sha256sum -c SHA256SUMS.txt && test "$(wc -l < SHA256SUMS.txt)" = 5)
-          awk '/^## 2[.]0[.]19$/ {p=1; next} /^## / && p {exit} p' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
-          gh release create v2.0.19 release-assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "U1 Filament Automation 2.0.19" --notes-file "$RUNNER_TEMP/notes.md"
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+          awk '/^## 2[.]0[.]20$/ {p=1; next} /^## / && p {exit} p' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          gh release create v2.0.20 release-assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "U1 Filament Automation 2.0.20" --notes-file "$RUNNER_TEMP/notes.md"

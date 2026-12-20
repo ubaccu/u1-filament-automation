@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.0.20
+
+### Italiano
+
+- La creazione e il mirror verso OrcaSlicer standard completano la maschera delle quattro testine sui preset U1 Standard da 0,4 mm idonei.
+- Le maschere esplicite restano intatte. Il mirror segnala nuove restrizioni in conflitto con il preset di destinazione.
+- Le verifiche isolate coprono la regola per T3 e T4 e la conservazione del limite T1/T2. La riselezione grafica resta da collaudare.
+
+### English
+
+- Preset creation and mirroring to standard OrcaSlicer fill in a missing four-head mask on eligible U1 Standard 0.4 mm profiles.
+- Explicit masks are preserved. Mirroring reports new restrictions that conflict with the destination preset.
+- Isolated tests cover the T3/T4 check and preservation of the T1/T2 restriction. GUI reselection is still awaiting validation.
+
 ## 2.0.19
 
 ### Italiano
