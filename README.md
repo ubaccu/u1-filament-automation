@@ -19,6 +19,10 @@ Manage real filament spools, generate or safely reuse Snapmaker Orca profiles, o
 
 </div>
 
+## What’s new in 2.0.20
+
+Eligible Snapmaker U1 Standard 0.4 mm profiles now receive a missing four-head printability mask during creation or mirroring to standard OrcaSlicer. U1FA preserves explicit masks and reports new restrictions that conflict with an existing mirror. See the [changelog](CHANGELOG.md).
+
 ## What’s new in 2.0.19
 
 U1FA 2.0.19 enables protected first-time GUI setup on Snapmaker U1 printers running official firmware `2.2.0.262_20261207151246`. Setup works from a stock configuration without PAXX, Bespok3D, an existing APA macro or an existing include.

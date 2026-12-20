@@ -19,6 +19,10 @@ Gestisce bobine reali, genera o riutilizza in sicurezza i profili Snapmaker Orca
 
 </div>
 
+## Novità della 2.0.20
+
+Durante la creazione o il mirror verso OrcaSlicer standard, U1FA completa la maschera delle quattro testine nei profili Snapmaker U1 Standard da 0,4 mm idonei. Conserva le maschere esplicite e segnala nuove restrizioni in conflitto con il preset di destinazione. Vedi il [changelog](CHANGELOG.md).
+
 ## Novità della 2.0.19
 
 U1FA 2.0.19 abilita dalla GUI la prima installazione protetta sulla Snapmaker U1 con firmware ufficiale `2.2.0.262_20261207151246`. Puoi partire senza PAXX, Bespok3D, macro APA o include preesistenti.
