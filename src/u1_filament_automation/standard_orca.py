@@ -401,6 +401,26 @@ def _preset_matches(catalog: dict[Path, set[str]], name: str) -> set[Path]:
             or path.stem.casefold() == safe_filename(name).casefold()}
 
 
+def _is_user_file(directory: Path, path: Path) -> bool:
+    return path.parent in (directory, directory / "base")
+
+
+def _competing_presets(directory: Path, candidates: set[Path], owned: Path | None) -> set[Path]:
+    if owned is None:
+        return candidates
+    # Keep an identified user file in place. Only another user file with the
+    # same canonical filename can shadow it across the two user directories.
+    return {path for path in candidates if path != owned and _is_user_file(directory, path)
+            and path.name.casefold() == owned.name.casefold()}
+
+
+def _same_preset(left: bytes, right: bytes) -> bool:
+    try:
+        return json.loads(left) == json.loads(right)
+    except (UnicodeError, ValueError):
+        return False
+
+
 def _free_alias(catalog, state, original):
     for number in range(1, 1000):
         suffix = " (U1FA)" if number == 1 else f" (U1FA {number})"
@@ -465,11 +485,25 @@ def plan_standard_orca_mirror(
             raise StandardOrcaMirrorError("Più alias registrati per lo stesso profilo")
         mapped = next(iter(aliases), original)
         candidates = _preset_matches(catalog, mapped)
-        own = {path for path in candidates if path.parent in (target_dir, target_dir / "base")
-               and path.stem == safe_filename(mapped)
-               and (path.name.casefold() in state
-                    or (not path.is_symlink() and path.read_bytes() == source_bytes))}
-        if candidates - own or len(own) > 1:
+        # Orca loads bundles in a separate namespace. A shared display alias
+        # can affect the save dialog, but cannot take ownership of our user file.
+        user_files = {path for path in candidates if _is_user_file(target_dir, path)}
+        expected_filename = f"{safe_filename(mapped)}.json".casefold()
+        registered = state.get(expected_filename, {}).get("profile_name") == mapped
+        expected_bytes = _target_profile_bytes(source_bytes, original, mapped)
+        own = {path for path in user_files if path.name.casefold() == expected_filename
+               and not path.is_symlink() and path.is_file()
+               and (registered or _same_preset(path.read_bytes(), expected_bytes))}
+        if len(own) > 1:
+            return StandardOrcaMirrorPlan(
+                original, source_path, target_path, original_sha256, "", "blocked",
+                "Lo stesso preset utente è presente in filament e filament/base")
+        conflicts = _competing_presets(target_dir, candidates, next(iter(own), None))
+        if conflicts:
+            if own or registered:
+                return StandardOrcaMirrorPlan(
+                    original, source_path, next(iter(own), target_path), original_sha256, "", "blocked",
+                    "Identità o percorso del preset utente ambiguo. Verificare i file esistenti.")
             alternative = _free_alias(catalog, state, original)
             if not confirmed_alias or not alternative or confirmed_alias != alternative or mapped != original:
                 return StandardOrcaMirrorPlan(
@@ -487,13 +521,13 @@ def plan_standard_orca_mirror(
     source_bytes = _target_profile_bytes(source_bytes, original, profile_name)
     return replace(
         _plan_target(source_path, target_path, profile_name, source_bytes, state,
-                     import_pa=import_pa, keep_local=keep_local),
+                     import_pa=import_pa, keep_local=keep_local, compare_json=scoped),
         original_name=original, account_dir=target_dir if scoped else None,
         original_sha256=original_sha256 if confirmed_alias else "",
         confirmed_alias=confirmed_alias)
 
 
-def _plan_target(source_path, target_path, profile_name, source_bytes, state, *, import_pa, keep_local):
+def _plan_target(source_path, target_path, profile_name, source_bytes, state, *, import_pa, keep_local, compare_json):
     source_hash = _sha256(source_bytes)
     if target_path.is_symlink():
         return StandardOrcaMirrorPlan(
@@ -537,7 +571,7 @@ def _plan_target(source_path, target_path, profile_name, source_bytes, state, *,
         ) from exc
     target_hash = _sha256(target_bytes)
 
-    if target_hash == source_hash:
+    if target_hash == source_hash or (compare_json and record is None and _same_preset(target_bytes, source_bytes)):
         tracked = record and record.get("baseline") and record["source_sha256"] == source_hash and record["target_sha256"] == target_hash
         action: MirrorAction = "unchanged" if tracked else "adopt"
         return StandardOrcaMirrorPlan(
@@ -692,7 +726,9 @@ def _apply_mirror(plan: StandardOrcaMirrorPlan) -> StandardOrcaMirrorPlan:
     account = plan.account_dir or plan.target_path.parent
     if plan.account_dir is not None:
         catalog = _preset_catalog(account)
-        if _preset_matches(catalog, plan.profile_name) - {plan.target_path}:
+        candidates = _preset_matches(catalog, plan.profile_name)
+        owned = plan.target_path if plan.action != "create" else None
+        if _competing_presets(account, candidates, owned):
             raise StandardOrcaMirrorError("Il catalogo dei preset è cambiato dopo l’anteprima")
         if plan.confirmed_alias:
             current = plan_standard_orca_mirror(plan.source_path.parent, account,

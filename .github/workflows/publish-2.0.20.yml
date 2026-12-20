@@ -18,9 +18,9 @@ jobs:
     if: github.ref == 'refs/heads/release/2.0.20'
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: bash packaging/source/build_source_archive.sh dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: U1FA-Source
           path: dist/*-Source.zip
@@ -38,8 +38,8 @@ jobs:
     if: github.ref == 'refs/heads/release/2.0.20'
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -57,7 +57,7 @@ jobs:
           icon=$(plutil -extract CFBundleIconFile raw "$app/Info.plist")
           test -s "$app/Resources/$icon"
           lipo "$app/MacOS/U1 Filament Automation" -verify_arch "$U1FA_ARCH"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: U1FA-macOS-${{ matrix.arch }}
           path: dist/*.dmg
@@ -67,8 +67,8 @@ jobs:
     if: github.ref == 'refs/heads/release/2.0.20'
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -89,7 +89,7 @@ jobs:
             if (!$file -or ![Drawing.Icon]::ExtractAssociatedIcon($file.FullName)) { throw "Missing icon" }
           }
           if (!(Test-Path 'build/windows/U1FA.ico')) { throw "Missing ICO" }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: U1FA-Windows-x64
           path: dist/*Windows-x64-Setup.exe
@@ -99,8 +99,8 @@ jobs:
     if: github.ref == 'refs/heads/release/2.0.20'
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -117,7 +117,7 @@ jobs:
         run: |
           packaging/linux/build_appimage.sh
           cmp src/u1_filament_automation/assets/u1fa_logo.png build/linux/U1FA.AppDir/u1-filament-automation.png
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: U1FA-Linux-x86_64
           path: dist/*.AppImage
@@ -129,13 +129,13 @@ jobs:
     needs: [source, macos, windows, linux]
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
         with:
           pattern: U1FA-*
           path: release-assets
           merge-multiple: true
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: |
@@ -152,7 +152,7 @@ jobs:
           sha256sum "${files[@]}" > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           cat SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Verified-2.0.20
           path: release-assets/*
@@ -167,8 +167,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
         with:
           name: Verified-2.0.20
           path: release-assets

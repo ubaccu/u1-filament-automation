@@ -881,10 +881,14 @@ class CalibrationController:
                 updated,
             )
         self._managed_profiles = updated
+        mirror_errors = []
         if self._standard_orca_mirror_enabled:
             for action in report.actions:
                 if action.status in {"created", "repaired"}:
-                    self._mirror_standard_orca_profile(action.profile_name)
+                    try:
+                        self._mirror_standard_orca_profile(action.profile_name)
+                    except (GUIError, OSError, ValueError):
+                        mirror_errors.append(action.profile_name)
         if (self._standard_orca_mirror_enabled and self.standard_orca_dir
                 and spooler_linking_enabled(self.standard_orca_dir, inventory.url)):
             with self._spooler_link_lock:
@@ -893,7 +897,18 @@ class CalibrationController:
             action.profile_name for action in report.actions if action.status == "created"
         )
         now = time.strftime("%H:%M:%S")
-        if created:
+        if mirror_errors:
+            names = ", ".join(mirror_errors[:3]) + ("…" if len(mirror_errors) > 3 else "")
+            self._set_monitor(ProfileMonitorSnapshot(
+                "partial",
+                f"Mirror Orca da verificare per {len(mirror_errors)} profili ({names}). "
+                "Consulta l’anteprima OrcaSlicer standard.",
+                f"Review Orca mirroring for {len(mirror_errors)} profiles ({names}). "
+                "See the standard OrcaSlicer preview.",
+                created,
+                now,
+            ))
+        elif created:
             names = ", ".join(created)
             self._set_monitor(ProfileMonitorSnapshot(
                 "created",
@@ -1940,7 +1955,7 @@ def _home(
     error_box = "" if not error else f'<p class="warn">{html.escape(error)}</p>'
     monitor = controller.monitor_snapshot()
     monitor_message = monitor.message_en if language == "en" else monitor.message_it
-    monitor_class = "warn" if monitor.state == "error" else "ok"
+    monitor_class = "warn" if monitor.state in {"error", "partial"} else "ok"
     monitor_heading = _tr(
         language,
         "Sincronizzazione automatica in attesa" if monitor.state == "error" else "Sincronizzazione automatica attiva",
@@ -2170,6 +2185,7 @@ def _standard_orca_page(
         "blocked": _tr(language, "bloccato", "blocked"),
     }
     rows = []
+    synced_rows = []
     for plan in plans:
         cls = "warn" if plan.action == "blocked" else ("ok" if plan.action == "unchanged" else "muted")
         reason = "" if not plan.reason else f"<br><span class=\"muted\">{html.escape(plan.reason)}</span>"
@@ -2198,13 +2214,15 @@ def _standard_orca_page(
                        f'<button type="submit">{label}</button></form>')
         if plan.suggested_alias:
             label = _tr(language, "Conferma creazione come", "Confirm creation as")
-            reason += (f'<form method="post" action="/standard-orca/confirm-alias">'
+            disclosure = _tr(language, "Alias alternativo", "Alternative alias")
+            reason += (f'<details><summary>{disclosure}</summary>'
+                       f'<form method="post" action="/standard-orca/confirm-alias">'
                        f'<input type="hidden" name="token" value="{token}">'
                        f'<input type="hidden" name="profile" value="{html.escape(plan.profile_name, quote=True)}">'
                        f'<input type="hidden" name="source_hash" value="{plan.source_sha256}">'
                        f'<input type="hidden" name="alias" value="{html.escape(plan.suggested_alias, quote=True)}">'
-                       f'<button type="submit">{label} {html.escape(plan.suggested_alias)}</button></form>')
-        rows.append(
+                       f'<button type="submit">{label} {html.escape(plan.suggested_alias)}</button></form></details>')
+        (synced_rows if plan.action == "unchanged" else rows).append(
             f'<li><strong>{html.escape(plan.profile_name)}</strong> — '
             f'<span class="{cls}">{html.escape(labels.get(plan.action, plan.action))}</span>{reason}</li>'
         )
@@ -2212,8 +2230,11 @@ def _standard_orca_page(
     details = ""
     if preview_error:
         details = f'<p class="warn">{html.escape(preview_error)}</p>'
-    elif rows:
-        details = f"<ul>{''.join(rows)}</ul>"
+    elif rows or synced_rows:
+        details = f"<ul>{''.join(rows)}</ul>" if rows else ""
+        if synced_rows:
+            summary = _tr(language, "Profili già sincronizzati", "Up-to-date profiles")
+            details += f"<details><summary>{summary} ({len(synced_rows)})</summary><ul>{''.join(synced_rows)}</ul></details>"
     else:
         details = f'<p class="muted">{_tr(language, "Nessun profilo U1FA da sincronizzare al momento.", "No U1FA profiles to synchronize right now.")}</p>'
 
