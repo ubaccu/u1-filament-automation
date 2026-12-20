@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.21-RC5 (test)
+
+### Italiano
+
+- Per i preset PLA U1 0,4 mm ereditati già associati e verificabili, il mirror controlla la base Orca effettiva e sincronizza soltanto le modifiche esplicite della variante Standard. L’iscrizione iniziale conserva i valori distinti e non riscrive High Flow, PA, identificatori o maschere.
+- La verifica manuale Spoolman è disponibile anche quando il collegamento automatico a Spooler è disattivato.
+
+### English
+
+- For previously tracked U1 0.4 mm PLA inherited presets with verifiable provenance, the mirror checks the actual Orca stock parent and syncs only explicit edits to the Standard variant. Initial enrollment keeps each side’s values and does not rewrite High Flow, PA, identifiers, or masks.
+- The manual Spoolman link audit is available when automatic Spooler linking is disabled.
+
 ## 2.0.21-RC4 (test)
 
 ### Italiano

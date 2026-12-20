@@ -11,7 +11,13 @@ from unittest.mock import patch
 from u1_filament_automation import gui
 from u1_filament_automation.spoolman import PRESET_LINK_FIELD, SpoolmanClient
 from u1_filament_automation.spooler_repair import audit_links, plan_repairs
-from u1_filament_automation.standard_orca import apply_standard_orca_mirror, plan_standard_orca_mirror
+from u1_filament_automation.standard_orca import (
+    apply_standard_orca_mirror,
+    plan_standard_orca_mirror,
+    set_spooler_linking,
+    set_standard_orca_mirror_enabled,
+    spooler_linking_enabled,
+)
 from u1_filament_automation.sync import make_profile_name
 
 
@@ -231,6 +237,36 @@ class SpoolerRepairTests(unittest.TestCase):
         for key in (102, 103, 104, 105):
             self.assertNotIn(f'name="repair_{key}"', html)
         self.assertEqual(self.writes, [])
+
+    def test_manual_audit_is_visible_and_read_only_with_automatic_linking_off_and_on(self):
+        set_standard_orca_mirror_enabled(self.dest, True)
+        server = gui.ThreadingHTTPServer(("127.0.0.1", 0), gui._handler(self.controller, "csrf"))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}/standard-orca"
+        payload = urllib.parse.urlencode({"token": "csrf"}).encode("ascii")
+        for automatic, label in ((False, "Collega automaticamente i filamenti a Spooler"),
+                                 (True, "Disattiva collegamento automatico Spooler")):
+            with self.subTest(automatic=automatic):
+                set_spooler_linking(self.dest, self.client.base_url, automatic)
+                files_before = {path: path.read_bytes() for path in self.dest.rglob("*")
+                                if path.is_file()}
+                with urllib.request.urlopen(url, timeout=5) as response:
+                    page = response.read().decode()
+                self.assertIn('action="/standard-orca/check-links"', page)
+                self.assertIn("Verifica tutti i collegamenti", page)
+                self.assertIn(label, page)
+                with urllib.request.urlopen(url + "/check-links", data=payload, timeout=5) as response:
+                    audit = response.read().decode()
+                self.assertIn("Collegamenti errati (3)", audit)
+                self.assertIn('name="repair_101"', audit)
+                self.assertEqual(self.writes, [])
+                self.assertEqual(spooler_linking_enabled(self.dest, self.client.base_url), automatic)
+                self.assertEqual({path: path.read_bytes() for path in self.dest.rglob("*")
+                                  if path.is_file()}, files_before)
 
     def test_ambiguous_mirror_target_or_source_is_read_only(self):
         target = self.paths[101]

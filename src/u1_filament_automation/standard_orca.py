@@ -16,6 +16,7 @@ from .pa_profile import AmbiguousProfileError, PAProfileError, find_profile_path
 from .sync import safe_filename, default_system_dir
 from .orca_profile import ProfileMaterializationError, flatten_filament_profile, complete_u1_variant, complete_standard_u1_printable
 from .profile_equivalence import profile_names_equivalent
+from .orca_cache import standard_u1_pla_parent
 
 
 class StandardOrcaMirrorError(RuntimeError):
@@ -51,6 +52,7 @@ class StandardOrcaMirrorPlan:
     source_merged_json: str | None = None
     raw_source_sha256: str = ""
     history_sha256: str = ""
+    inherited_parent_sha256: str = ""
 
     def to_dict(self) -> dict:
 
@@ -61,6 +63,7 @@ class StandardOrcaMirrorPlan:
         payload.pop("source_merged_json")
         payload.pop("raw_source_sha256")
         payload.pop("history_sha256")
+        payload.pop("inherited_parent_sha256")
         payload["source_path"] = str(self.source_path)
         payload["target_path"] = str(self.target_path)
         return payload
@@ -167,6 +170,7 @@ def _load_state(target_dir: Path) -> dict[str, dict[str, str]]:
                 "kept_pa": value.get("kept_pa"),
                 "original_name": value.get("original_name", ""),
                 "target_baseline": value.get("target_baseline", ""),
+                "inherited_parent_sha256": value.get("inherited_parent_sha256", ""),
             }
     return result
 
@@ -436,6 +440,72 @@ def _render_json(profile) -> str:
     return json.dumps(profile, ensure_ascii=False, indent=4) + "\n"
 
 
+def _verified_inherited_pair(account, record, source, raw_source, target, target_hash, name):
+    """Only proven previous pairs using the installed, exact stock PLA base."""
+    if (account is None or target.get("from") != "User"
+            or target.get("name") != name or target.get("filament_settings_id") != [name]
+            or record.get("profile_name") != name or not record.get("original_name")
+            or target.get("inherits") != "Generic PLA @U1 0.4 nozzle"
+            or target.get("filament_type") not in (None, ["PLA"])
+            or target.get("compatible_printers") not in (None, ["Snapmaker U1 (0.4 nozzle)"])
+            or target.get("filament_is_support") not in (None, ["0"], [0], [False])
+            or target.get("compatible_printers_condition")
+            or target.get("filament_extruder_variant") != ["Direct Drive Standard", "Direct Drive High Flow"]
+            or raw_source.get("inherits") or source.get("filament_type") != ["PLA"]
+            or source.get("compatible_printers") != ["Snapmaker U1 (0.4 nozzle)"]
+            or source.get("compatible_printers_condition")
+            or source.get("filament_is_support") not in (None, ["0"], [0], [False])
+            or source.get("filament_extruder_variant") != ["Direct Drive Standard"]):
+        raise ValueError("compatibilità o variante Standard non verificabile")
+    left_raw = record.get("baseline") or ""
+    if not left_raw or _sha256(left_raw.encode()) != record.get("source_sha256"):
+        raise ValueError("provenienza Snapmaker non verificabile nello storico")
+    left = json.loads(left_raw)
+    if (not isinstance(left, dict) or left.get("name") != name
+            or not source.get("filament_id") or left.get("filament_id") != source.get("filament_id")):
+        raise ValueError("identità dei preset non verificabile nello storico")
+    right_raw = record.get("target_baseline") or ""
+    if not record.get("inherited_parent_sha256"):
+        if target_hash != record.get("target_sha256"):
+            raise ValueError("preset OrcaSlicer cambiato prima della verifica della provenienza")
+        right = None
+    else:
+        if not right_raw or _sha256(right_raw.encode()) != record.get("target_sha256"):
+            raise ValueError("provenienza OrcaSlicer non verificabile nello storico")
+        right = json.loads(right_raw)
+        if (not isinstance(right, dict) or right.get("name") != target.get("name")
+                or right.get("filament_id") != target.get("filament_id")
+                or right.get("inherits") != target.get("inherits")
+                or right.get("filament_extruder_variant") != target.get("filament_extruder_variant")):
+            raise ValueError("identità o base del preset OrcaSlicer cambiata")
+    proof = standard_u1_pla_parent(account)
+    if record.get("inherited_parent_sha256") not in (None, "", proof):
+        raise ValueError("base OrcaSlicer aggiornata; occorre rivalidare la coppia")
+    return proof, left, right
+
+
+def _merge_inherited_standard(previous_source, previous_target, source, target):
+    """Compare two independently established baselines; preserve High Flow bytes semantically."""
+    into_source, into_target = dict(source), dict(target)
+    for key in sorted(_SHARED_NUMERIC):
+        orca_old, orca_now = previous_target.get(key), target.get(key)
+        if not all(isinstance(vec, list) and len(vec) == 2 for vec in (orca_old, orca_now)):
+            continue  # never materialize an inherited omission or other layout
+        old_snap, snap, old_orca, orca = map(
+            _numeric_scalar, (previous_source.get(key), source.get(key), orca_old[:1], orca_now[:1])
+        )
+        if None in (old_snap, snap, old_orca, orca) or snap == orca:
+            continue
+        left_changed, right_changed = snap != old_snap, orca != old_orca
+        if left_changed and right_changed:
+            raise ValueError(f"impostazione Standard modificata in entrambi gli slicer: {key}")
+        if left_changed:
+            into_target[key] = [source[key][0], orca_now[1]]
+        elif right_changed:
+            into_source[key] = orca_now[:1]
+    return into_source, into_target
+
+
 def _preset_catalog(target_dir: Path) -> dict[Path, set[str]]:
     """Index the user namespace and loaded spooler bundle, following no links."""
     base = target_dir / "base"
@@ -607,7 +677,7 @@ def plan_standard_orca_mirror(
     return replace(
         _plan_target(source_path, target_path, profile_name, source_bytes, state,
                      import_pa=import_pa, keep_local=keep_local, compare_json=scoped,
-                     raw_source=payload),
+                     raw_source=payload, account_dir=target_dir if scoped else None),
         original_name=original, account_dir=target_dir if scoped else None,
         raw_source_sha256=_sha256(raw_source),
         history_sha256=_history_hash(state.get(target_path.name.casefold())),
@@ -616,7 +686,7 @@ def plan_standard_orca_mirror(
 
 
 def _plan_target(source_path, target_path, profile_name, source_bytes, state, *,
-                 import_pa, keep_local, compare_json, raw_source):
+                 import_pa, keep_local, compare_json, raw_source, account_dir):
     source_hash = _sha256(source_bytes)
     if target_path.is_symlink():
         return StandardOrcaMirrorPlan(
@@ -688,10 +758,11 @@ def _plan_target(source_path, target_path, profile_name, source_bytes, state, *,
         )
 
     def result(action, reason="", merged_json=None, can_import_pa=False, can_keep_local=False,
-               keep=False, source_merged_json=None):
+               keep=False, source_merged_json=None, inherited_parent_sha256=""):
         return StandardOrcaMirrorPlan(profile_name, source_path, target_path, source_hash,
                                       target_hash, action, reason, merged_json, can_import_pa, can_keep_local, keep,
-                                      source_merged_json=source_merged_json)
+                                      source_merged_json=source_merged_json,
+                                      inherited_parent_sha256=inherited_parent_sha256)
 
     if record.get("profile_name") != profile_name:
         return result("blocked", "Identità del profilo mirror cambiata")
@@ -702,8 +773,32 @@ def _plan_target(source_path, target_path, profile_name, source_bytes, state, *,
         return result("blocked", "Il profilo OrcaSlicer contiene JSON non valido")
     if (not isinstance(target, dict) or target.get("name") != profile_name
             or target.get("from") not in (None, "User")
-            or target.get("filament_settings_id") not in (None, [profile_name])
-            or target.get("filament_id", source.get("filament_id")) != source.get("filament_id")):
+            or target.get("filament_settings_id") not in (None, [profile_name])):
+        return result("blocked", "Identità del profilo OrcaSlicer cambiata")
+    if compare_json and (target.get("inherits") or record.get("inherited_parent_sha256")):
+        try:
+            proof, prior_source, prior_target = _verified_inherited_pair(
+                account_dir, record, source, raw_source, target, target_hash, profile_name
+            )
+            if import_pa or keep_local:
+                return result("blocked", "PA e metadati restano locali per questo preset ereditato",
+                              inherited_parent_sha256=proof)
+            if prior_target is None:
+                return result("adopt", "Profilo ereditato verificato: basi separate, nessun valore riscritto",
+                              inherited_parent_sha256=proof)
+            incoming, outgoing = _merge_inherited_standard(prior_source, prior_target, raw_source, target)
+            if incoming == raw_source and outgoing == target:
+                action = ("unchanged" if (record["source_sha256"] == source_hash and
+                                          record["target_sha256"] == target_hash) else "adopt")
+                return result(action, "Verificata la variante Standard; High Flow e PA restano locali",
+                              inherited_parent_sha256=proof)
+            return result("update", "Aggiornamento della sola variante Standard",
+                          _render_json(outgoing) if outgoing != target else None,
+                          source_merged_json=_render_json(incoming) if incoming != raw_source else None,
+                          inherited_parent_sha256=proof)
+        except (ValueError, OSError) as exc:
+            return result("blocked", f"Preset ereditato non sincronizzato: {exc}")
+    if target.get("filament_id", source.get("filament_id")) != source.get("filament_id"):
         return result("blocked", "Identità del profilo OrcaSlicer cambiata")
     if compare_json and (target.get("compatible_printers") != source.get("compatible_printers")
                          or target.get("filament_type") != source.get("filament_type")):
@@ -776,6 +871,17 @@ def verified_spooler_preset(source_dir: Path, target_dir: Path, name: str) -> tu
     data = path.read_bytes()
     target = json.loads(data)
     original = json.loads(_portable_profile_bytes(plan.source_path, plan.original_name))
+    matches = _preset_matches(_preset_catalog(plan.account_dir), plan.profile_name)
+    if _competing_presets(plan.account_dir, matches, path):
+        raise AmbiguousSpoolerPreset("Ambiguous user preset")
+    if isinstance(target, dict) and target.get("inherits"):
+        try:
+            _verified_inherited_pair(plan.account_dir, record, original,
+                                     json.loads(plan.source_path.read_bytes()), target,
+                                     _sha256(data), plan.profile_name)
+        except (ValueError, OSError) as exc:
+            raise StandardOrcaMirrorError("Inherited preset identity not verified") from exc
+        return plan.profile_name, _sha256(data)
     if (not isinstance(target, dict) or target.get("name") != plan.profile_name
             or target.get("from") != "User"
             or target.get("filament_settings_id") not in (None, [plan.profile_name])
@@ -785,9 +891,6 @@ def verified_spooler_preset(source_dir: Path, target_dir: Path, name: str) -> tu
             # association. A conflicting explicit identifier still blocks it.
             or target.get("filament_id") not in (None, "", original.get("filament_id"))):
         raise StandardOrcaMirrorError("User preset identity changed")
-    matches = _preset_matches(_preset_catalog(plan.account_dir), plan.profile_name)
-    if _competing_presets(plan.account_dir, matches, path):
-        raise AmbiguousSpoolerPreset("Ambiguous user preset")
     return plan.profile_name, _sha256(data)
 
 
@@ -905,8 +1008,17 @@ def _apply_mirror(plan: StandardOrcaMirrorPlan) -> StandardOrcaMirrorPlan:
         raise StandardOrcaMirrorError("Lo storico del profilo è cambiato dopo l’anteprima")
     if _profile_snapshot(mpath) != raw_state:
         raise StandardOrcaMirrorError("Lo storico mirror è cambiato durante la lettura")
+    def require_inherited_parent():
+        if plan.inherited_parent_sha256:
+            try:
+                if standard_u1_pla_parent(account) != plan.inherited_parent_sha256:
+                    raise ValueError("la compatibilità effettiva è cambiata")
+            except (ValueError, OSError) as exc:
+                raise StandardOrcaMirrorError(f"Base sistema cambiata dopo l’anteprima: {exc}") from exc
+
+    require_inherited_parent()
     if plan.action == "unchanged":
-        return replace(plan, reason="Mirror Orca Slicer verificato")
+        return replace(plan, reason=plan.reason or "Mirror Orca Slicer verificato")
 
     final_source = plan.source_merged_json.encode() if plan.source_merged_json is not None else raw_source
     final_target = raw_target
@@ -937,6 +1049,7 @@ def _apply_mirror(plan: StandardOrcaMirrorPlan) -> StandardOrcaMirrorPlan:
                 if _profile_snapshot(path) != before:
                     raise StandardOrcaMirrorError(f"Preset cambiato dopo l’anteprima: {path.name}")
                 _backup_target(path)
+        require_inherited_parent()
         expected = {source_path: raw_source, target_path: raw_target, mpath: raw_state}
         for path, before, after in mutations:
             _require_current(expected)
@@ -971,7 +1084,9 @@ def _apply_mirror(plan: StandardOrcaMirrorPlan) -> StandardOrcaMirrorPlan:
             "target_sha256": final_hash,
             "baseline": normalized.decode("utf-8"),
             "target_baseline": final_target.decode("utf-8"),
+            "inherited_parent_sha256": plan.inherited_parent_sha256,
         }
+        require_inherited_parent()
         _require_current(expected)
         _write_state(account, state)
     except Exception as exc:

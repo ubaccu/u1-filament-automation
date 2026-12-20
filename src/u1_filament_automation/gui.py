@@ -2322,6 +2322,15 @@ def _standard_orca_page(
 <p><button class="danger" type="submit"{disabled}>{_tr(language, 'Abilita mirror Orca Slicer', 'Enable Orca Slicer mirror')}</button></p></form>"""
 
     if enabled:
+        # Manual read-only audit is useful with or without automatic Spooler links.
+        audit_note = _tr(language,
+                         "La verifica manuale non attiva Spooler e non modifica i collegamenti.",
+                         "The manual check does not enable Spooler or change any links.")
+        action += f"""<form method="post" action="/standard-orca/check-links">
+<input type="hidden" name="token" value="{token}">
+<button type="submit">{_tr(language, 'Verifica tutti i collegamenti', 'Check all filament links')}</button>
+<p class="muted">{audit_note}</p></form>"""
+
         linked = spooler_linking_enabled(target, controller.spoolman_url or "")
         label = (_tr(language, "Disattiva collegamento automatico Spooler", "Disable automatic Spooler links")
                  if linked else _tr(language, "Collega automaticamente i filamenti a Spooler", "Automatically link filaments to Spooler"))
@@ -2330,11 +2339,6 @@ def _standard_orca_page(
 <input type="hidden" name="token" value="{token}">
 <button type="submit">{label}</button>
 </form>"""
-
-        if linked:
-            action += f"""<form method="post" action="/standard-orca/check-links">
-<input type="hidden" name="token" value="{token}">
-<button>{_tr(language, 'Verifica tutti i collegamenti', 'Check all filament links')}</button></form>"""
 
     body = f"""<h1>{_tr(language, 'Orca Slicer standard', 'Standard Orca Slicer')}</h1>
 <div class="card">{error_box}
