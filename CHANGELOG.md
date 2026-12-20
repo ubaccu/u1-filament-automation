@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.21-RC6 (test)
+
+### Italiano
+
+- I nuovi preset Silk e PLA multicolore per Snapmaker U1 usano una base PLA verificata per la U1 da 0,4 mm. La base Silk generica riservata ad A250/A350 non è più accettata. I preset già esistenti non vengono riscritti automaticamente.
+
+### English
+
+- New Silk and multicolor PLA presets for Snapmaker U1 use a PLA base verified for the 0.4 mm U1. The generic A250/A350 Silk base is no longer accepted for this route. Existing presets are not rewritten automatically.
+
 ## 2.0.21-RC5 (test)
 
 ### Italiano

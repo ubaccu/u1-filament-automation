@@ -8,8 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from .models import SpoolmanInventory
-from .orca_profile_discovery import PLA_BASIC_U1, U1_PRESET_ALIASES
-from .orca_profile import ProfileMaterializationError, build_detached_profile_payload, complete_u1_variant, complete_standard_u1_printable
+from .orca_profile_discovery import PLA_BASIC_U1, PLA_SILK_BASE_NAMES, PLA_SILK_U1_04, U1_PRESET_ALIASES
+from .orca_profile import (ProfileMaterializationError, build_detached_profile_payload,
+                           complete_u1_variant, complete_standard_u1_printable,
+                           is_u1_silk_payload, resolve_u1_silk_profile)
 
 
 @dataclass(frozen=True)
@@ -105,12 +107,8 @@ def choose_base(
         if "cf" in tokens or "carbon fiber" in normalized or "carbon fibre" in normalized:
             return "Snapmaker PLA-CF @U1 0.4 nozzle"
         if "silk" in normalized or (multicolor and not fast):
-            # Il profilo Silk U1 è nominato così nelle installazioni Orca
-            # recenti; la risoluzione del file sotto gestisce anche il nome
-            # legacy con suffisso @U1. Le bobine PLA multicolore usano la
-            # stessa base Silk anche quando il nome commerciale non contiene
-            # esplicitamente la parola Silk.
-            return "Snapmaker PLA Silk"
+            # Use the same verified U1 Silk base for non-fast multicolor PLA.
+            return PLA_SILK_U1_04
         if "wood" in tokens:
             return "Snapmaker PLA Wood @U1 0.4 nozzle"
         if any(word in normalized for word in ("translucent", "transparent", "clear")):
@@ -282,13 +280,11 @@ _U1_ENGINEERING_FALLBACKS = {
 
 
 def base_profile_path(system_dir: Path, base: str) -> Path:
+    if base in PLA_SILK_BASE_NAMES:
+        return resolve_u1_silk_profile(system_dir)
     candidates = [system_dir / f"{base}.json"]
     if base in U1_PRESET_ALIASES:
         candidates.append(system_dir / f"{U1_PRESET_ALIASES[base]}.json")
-    elif base == "Snapmaker PLA Silk":
-        candidates.append(system_dir / "Snapmaker PLA Silk @U1.json")
-    elif base == "Snapmaker PLA Silk @U1":
-        candidates.append(system_dir / "Snapmaker PLA Silk.json")
 
     if base in _U1_ENGINEERING_FALLBACKS:
         family = "ASA" if " ASA " in f" {base} " else "ABS"
@@ -398,6 +394,11 @@ def _build_profile_payload(
         colors,
         version,
     )
+    if base in PLA_SILK_BASE_NAMES and not is_u1_silk_payload(payload):
+        raise ProfileMaterializationError(
+            "Compatibilità PLA Silk U1 0,4 mm cambiata; nessun preset scritto. / "
+            "U1 0.4 mm PLA Silk compatibility changed; no preset written."
+        )
     return _apply_u1_material_overrides(payload, base, base_file)
 
 
@@ -766,7 +767,12 @@ def sync_profiles(
                 )
             )
             continue
-        if not base_profile_path(effective_system_dir, base).is_file():
+        try:
+            base_available = base_profile_path(effective_system_dir, base).is_file()
+        except ProfileMaterializationError as exc:
+            actions.append(SyncAction("skipped", profile_name, base, color, spool_ids, str(exc)))
+            continue
+        if not base_available:
             actions.append(
                 SyncAction("skipped", profile_name, base, color, spool_ids, "base Snapmaker non trovata")
             )

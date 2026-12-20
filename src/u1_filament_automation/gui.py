@@ -91,6 +91,7 @@ from .spoolman import (
 )
 from .profile_equivalence import profile_names_equivalent
 from .spooler_repair import LinkCheck, LinkRepair, audit_links, backup_repairs, plan_repairs
+from .orca_profile import ProfileMaterializationError
 from .sync import _filament_for_spool, base_profile_path, default_system_dir, sync_profiles
 from .update import (
     DEFAULT_GITHUB_REPOSITORY,
@@ -1137,6 +1138,18 @@ class CalibrationController:
                 "Spoolman non raggiungibile. Verifica Docker, il servizio Spoolman e l’indirizzo configurato. Nessuna bobina creata.",
                 "Cannot reach Spoolman. Check Docker, the Spoolman service and the configured address. No spool was created.")) from exc
 
+    def _validate_spool_creation_base(self, base: str) -> None:
+        no_write = _tr(self.language(), "Nessun dato scritto in Spoolman.",
+                       "No data written to Spoolman.")
+        try:
+            available = base_profile_path(self.system_dir, base).is_file()
+        except ProfileMaterializationError as exc:
+            raise GUIError(f"{exc} {no_write}") from exc
+        if not available:
+            not_found = _tr(self.language(), "Profilo base Snapmaker non trovato",
+                            "Snapmaker base profile not found")
+            raise GUIError(f"{not_found}: {base}. {no_write}")
+
     def prepare_spool_creation(
         self,
         request: NewSpoolRequest,
@@ -1154,12 +1167,7 @@ class CalibrationController:
             plan = plan_spool_creation(inventory, request)
         except ValueError as exc:
             raise GUIError(str(exc)) from exc
-        base_path = base_profile_path(self.system_dir, plan.base_profile)
-        if not base_path.is_file():
-            raise GUIError(
-                f"Profilo base Snapmaker non trovato: {plan.base_profile}. "
-                "Nessun dato verrà scritto in Spoolman."
-            )
+        self._validate_spool_creation_base(plan.base_profile)
         prepared = PreparedSpoolCreation(
             ticket=secrets.token_urlsafe(32),
             plan=plan,
@@ -1189,12 +1197,7 @@ class CalibrationController:
                 current_plan = plan_spool_creation(inventory, prepared.plan.request)
             except ValueError as exc:
                 raise GUIError(str(exc)) from exc
-            base_path = base_profile_path(self.system_dir, current_plan.base_profile)
-            if not base_path.is_file():
-                raise GUIError(
-                    f"Profilo base Snapmaker non trovato: {current_plan.base_profile}. "
-                    "Nessun dato scritto in Spoolman."
-                )
+            self._validate_spool_creation_base(current_plan.base_profile)
             with self._lock:
                 if self._pending_creation is None or self._pending_creation.ticket != ticket:
                     raise GUIError("Anteprima cambiata / Preview changed")

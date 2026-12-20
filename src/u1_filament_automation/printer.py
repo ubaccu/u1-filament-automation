@@ -1195,7 +1195,7 @@ def _verify_fw220(target, report) -> str:
     from . import __version__
     from .firmware_compatibility import BUILD_VERSION_PATH
     blocked = "Firmware 2.2.0: firmware o coppia calibratore/macro non verificati"
-    if (__version__ not in {"2.0.21-rc3", "2.0.21-rc4", "2.0.21-rc5"} or report.full_version != "2.2.0.262_20261207151246"
+    if (__version__ not in {"2.0.21-rc3", "2.0.21-rc4", "2.0.21-rc5", "2.0.21-rc6"} or report.full_version != "2.2.0.262_20261207151246"
             or report.build_version or report.missing):
         raise PrinterInstallError(blocked)
     try:
