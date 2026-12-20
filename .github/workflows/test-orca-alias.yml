@@ -1,11 +1,27 @@
-name: U1FA orca alias Intel test
+name: U1FA RC4 mirror validation and Intel build
 on:
   push:
     branches: [fix/2.0.21-orca-alias]
 permissions:
   contents: read
 jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install . Jinja2==3.1.6
+      - run: python -m unittest discover -s tests -v
+        env:
+          U1FA_REQUIRE_JINJA: "1"
   macos-intel:
+    needs: tests
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v6
@@ -13,30 +29,34 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install . pyinstaller Jinja2==3.1.6
-      - run: python -m unittest discover -s tests
-        env:
-          U1FA_REQUIRE_JINJA: "1"
-      - run: |
+      - name: Build and verify signed disk image
+        shell: bash
+        run: |
+          set -euo pipefail
           U1FA_ARCH=x86_64 packaging/macos/build_dmg.sh
           cd dist
-          mv U1-Filament-Automation-v2.0.21-rc3-macOS-x86_64.dmg U1FA-2.0.21-rc3-orca-alias-test-Intel.dmg
-          dmg=U1FA-2.0.21-rc3-orca-alias-test-Intel.dmg
+          dmg=U1-Filament-Automation-v2.0.21-rc4-macOS-x86_64.dmg
           hdiutil verify "$dmg"
-          app="U1 Filament Automation.app/Contents"
-          icon=$(plutil -extract CFBundleIconFile raw "$app/Info.plist")
-          test -s "$app/Resources/$icon"
-          lipo "$app/MacOS/U1 Filament Automation" -verify_arch x86_64
+          mountdir=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mountdir" "$dmg"
+          trap 'hdiutil detach "$mountdir"; rmdir "$mountdir"' EXIT
+          app="$mountdir/U1 Filament Automation.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          icon=$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist")
+          test -s "$app/Contents/Resources/$icon"
+          lipo "$app/Contents/MacOS/U1 Filament Automation" -verify_arch x86_64
+          U1FA_DESKTOP_SELFTEST=1 "$app/Contents/MacOS/U1 Filament Automation"
           shasum -a 256 "$dmg" > SHA256SUMS.txt
           shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v6
         with:
-          name: U1FA-2.0.21-rc3-orca-alias-test-Intel
+          name: U1FA-2.0.21-rc4-macOS-Intel
           path: |
-            dist/*test-Intel.dmg
+            dist/U1-Filament-Automation-v2.0.21-rc4-macOS-x86_64.dmg
             dist/SHA256SUMS.txt
           if-no-files-found: error
       - uses: actions/download-artifact@v7
         with:
-          name: U1FA-2.0.21-rc3-orca-alias-test-Intel
+          name: U1FA-2.0.21-rc4-macOS-Intel
           path: verified-dmg
       - run: cd verified-dmg && shasum -a 256 -c SHA256SUMS.txt

@@ -6,12 +6,13 @@ import math
 import os
 import tempfile
 import time
+import stat
 import threading
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Literal
 
-from .pa_profile import PAProfileError, find_profile_path
+from .pa_profile import AmbiguousProfileError, PAProfileError, find_profile_path
 from .sync import safe_filename, default_system_dir
 from .orca_profile import ProfileMaterializationError, flatten_filament_profile, complete_u1_variant, complete_standard_u1_printable
 from .profile_equivalence import profile_names_equivalent
@@ -19,6 +20,10 @@ from .profile_equivalence import profile_names_equivalent
 
 class StandardOrcaMirrorError(RuntimeError):
     pass
+
+
+class AmbiguousSpoolerPreset(StandardOrcaMirrorError):
+    """More than one preset could occupy the Spoolman link."""
 
 
 MirrorAction = Literal["create", "adopt", "update", "unchanged", "blocked"]
@@ -43,6 +48,9 @@ class StandardOrcaMirrorPlan:
     original_name: str = ""
     account_dir: Path | None = None
     confirmed_alias: str = ""
+    source_merged_json: str | None = None
+    raw_source_sha256: str = ""
+    history_sha256: str = ""
 
     def to_dict(self) -> dict:
 
@@ -50,6 +58,9 @@ class StandardOrcaMirrorPlan:
         payload.pop("merged_json")
         payload.pop("account_dir")
         payload.pop("confirmed_alias")
+        payload.pop("source_merged_json")
+        payload.pop("raw_source_sha256")
+        payload.pop("history_sha256")
         payload["source_path"] = str(self.source_path)
         payload["target_path"] = str(self.target_path)
         return payload
@@ -128,12 +139,12 @@ def _load_state(target_dir: Path) -> dict[str, dict[str, str]]:
             "La cartella stato Orca contiene un link simbolico: operazione bloccata"
         )
     state_path = _state_path(target_dir)
-    if not state_path.exists():
-        return {}
     if state_path.is_symlink():
         raise StandardOrcaMirrorError(
             "La cartella stato Orca contiene un link simbolico: operazione bloccata"
         )
+    if not state_path.exists():
+        return {}
     try:
         payload = json.loads(state_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -155,7 +166,7 @@ def _load_state(target_dir: Path) -> dict[str, dict[str, str]]:
                 "baseline": value.get("baseline", ""),
                 "kept_pa": value.get("kept_pa"),
                 "original_name": value.get("original_name", ""),
-
+                "target_baseline": value.get("target_baseline", ""),
             }
     return result
 
@@ -172,7 +183,7 @@ def _write_state(
     metadata.mkdir(parents=True, exist_ok=True)
     state_path = _state_path(target_dir)
     payload = {
-        "schema": 1,
+        "schema": 2,
         "profiles": records,
     }
     serialized = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
@@ -196,13 +207,13 @@ def _write_state(
         raise
 
 
-def _portable_profile_bytes(path: Path, profile_name: str) -> bytes:
+def _portable_profile_bytes(path: Path, profile_name: str, *, raw: bytes | None = None) -> bytes:
     if path.is_symlink():
         raise StandardOrcaMirrorError(
             f"Il profilo sorgente {path.name} è un link simbolico"
         )
     try:
-        data = path.read_bytes()
+        data = path.read_bytes() if raw is None else raw
         payload = json.loads(data.decode("utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise StandardOrcaMirrorError(
@@ -310,12 +321,14 @@ def _pa_settings(profile):
     return {key: profile[key] for key in _PA_FIELDS if key in profile}
 
 
-def _merge_profile(baseline, source, target, kept_pa=None):
+def _merge_profile(baseline, source, target, kept_pa=None, *, protected=False):
     merged = dict(target)
     # Treat a calibration as a unit: mixing two different models and fallback
     # values would produce a calibration neither slicer actually contained.
     keys = set(baseline) | set(source) | set(target)
-    groups = [(key,) for key in sorted(keys.difference(_PA_FIELDS))] + [_PA_FIELDS]
+    ordinary = ({"filament_printable", "filament_extruder_variant"} & keys
+                if protected else keys.difference(_PA_FIELDS))
+    groups = [(key,) for key in sorted(ordinary)] + [_PA_FIELDS]
     for group in groups:
         old, new, local = (tuple(profile.get(k, _MISSING) for k in group)
                            for profile in (baseline, source, target))
@@ -352,6 +365,75 @@ def _merge_profile(baseline, source, target, kept_pa=None):
             else:
                 merged.pop(key, None)
     return merged, ""
+
+
+# These keys mean the same thing in the supported single Direct Drive Standard
+# variants. Do not copy identity, G-code, printer/material compatibility, PA,
+# bed presets (the sheet sets differ), or slicer-specific fields in reverse.
+_SHARED_NUMERIC = frozenset({
+    "nozzle_temperature", "nozzle_temperature_initial_layer",
+    "nozzle_temperature_range_low", "nozzle_temperature_range_high",
+    "filament_max_volumetric_speed", "filament_flow_ratio",
+    "fan_min_speed", "fan_max_speed", "fan_cooling_layer_time",
+    "slow_down_layer_time", "slow_down_min_speed", "close_fan_the_first_x_layers",
+    "full_fan_speed_layer", "overhang_fan_speed",
+    "filament_density", "filament_cost",
+})
+_SHARED_TYPES = {("PLA",), ("PETG",), ("ASA",), ("ABS",)}
+
+
+def _shared_compatible(source, target):
+    return (
+        not source.get("inherits") and not target.get("inherits")
+        and source.get("compatible_printers") == target.get("compatible_printers")
+        == ["Snapmaker U1 (0.4 nozzle)"]
+        and isinstance(source.get("filament_type"), list)
+        and source.get("filament_type") == target.get("filament_type")
+        and all(isinstance(value, str) for value in source["filament_type"])
+        and tuple(source["filament_type"]) in _SHARED_TYPES
+        and all(p.get("filament_is_support") in (None, ["0"])
+                and not p.get("compatible_printers_condition")
+                and p.get("filament_extruder_variant") in (None, ["Direct Drive Standard"])
+                for p in (source, target))
+    )
+
+
+def _numeric_scalar(value):
+    if not isinstance(value, list) or len(value) != 1 or isinstance(value[0], bool):
+        return None
+    try:
+        n = float(value[0])
+        return n if math.isfinite(n) else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def _merge_shared(baseline, source, target, into_target):
+    """Three-way merge from the common portable values, including RC3 history.
+
+    RC3 recorded the *source* even when the target had a pending local edit.
+    Never use a last-seen target hash as evidence that the two values agreed.
+    """
+    into_source = dict(source)
+    for key in sorted(_SHARED_NUMERIC):
+        old, snap, orca = (_numeric_scalar(p.get(key)) for p in (baseline, source, target))
+        if snap == orca or snap is None or orca is None:  # no guessing about inheritance
+            continue
+        if snap == old:
+            into_source[key] = target[key]
+        elif orca == old:
+            into_target[key] = source[key]
+        else:
+            return None, key
+    return into_source, ""
+
+
+def _history_hash(record) -> str:
+    return _sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode())
+
+
+def _render_json(profile) -> str:
+    return json.dumps(profile, ensure_ascii=False, indent=4) + "\n"
 
 
 def _preset_catalog(target_dir: Path) -> dict[Path, set[str]]:
@@ -458,18 +540,21 @@ def plan_standard_orca_mirror(
 
     try:
         source_path = find_profile_path(source_dir, profile_name)
+    except AmbiguousProfileError as exc:
+        raise AmbiguousSpoolerPreset(str(exc)) from exc
     except PAProfileError as exc:
         raise StandardOrcaMirrorError(str(exc)) from exc
     # Spoolman vendor capitalization may differ from the name stored by Orca.
     try:
-        payload = json.loads(source_path.read_text(encoding="utf-8"))
+        raw_source = source_path.read_bytes()
+        payload = json.loads(raw_source)
     except (ValueError, OSError) as exc:
         raise StandardOrcaMirrorError(f"{source_path.name}: {exc}") from exc
     internal = payload.get("name") if isinstance(payload, dict) else None
     if isinstance(internal, str) and profile_names_equivalent(profile_name, internal):
         profile_name = internal
     original = profile_name
-    source_bytes = _portable_profile_bytes(source_path, original)
+    source_bytes = _portable_profile_bytes(source_path, original, raw=raw_source)
     original_sha256 = _sha256(source_bytes)
     state = _load_state(target_dir)
     target_path = target_dir / f"{safe_filename(original)}.json"
@@ -521,13 +606,17 @@ def plan_standard_orca_mirror(
     source_bytes = _target_profile_bytes(source_bytes, original, profile_name)
     return replace(
         _plan_target(source_path, target_path, profile_name, source_bytes, state,
-                     import_pa=import_pa, keep_local=keep_local, compare_json=scoped),
+                     import_pa=import_pa, keep_local=keep_local, compare_json=scoped,
+                     raw_source=payload),
         original_name=original, account_dir=target_dir if scoped else None,
+        raw_source_sha256=_sha256(raw_source),
+        history_sha256=_history_hash(state.get(target_path.name.casefold())),
         original_sha256=original_sha256 if confirmed_alias else "",
         confirmed_alias=confirmed_alias)
 
 
-def _plan_target(source_path, target_path, profile_name, source_bytes, state, *, import_pa, keep_local, compare_json):
+def _plan_target(source_path, target_path, profile_name, source_bytes, state, *,
+                 import_pa, keep_local, compare_json, raw_source):
     source_hash = _sha256(source_bytes)
     if target_path.is_symlink():
         return StandardOrcaMirrorPlan(
@@ -544,6 +633,10 @@ def _plan_target(source_path, target_path, profile_name, source_bytes, state, *,
     record = state.get(key)
 
     if not target_path.exists():
+        if compare_json and record is not None:
+            return StandardOrcaMirrorPlan(
+                profile_name, source_path, target_path, source_hash, "", "blocked",
+                "Preset OrcaSlicer gestito non trovato: nessuna nuova copia automatica")
         return StandardOrcaMirrorPlan(
             profile_name,
             source_path,
@@ -572,7 +665,7 @@ def _plan_target(source_path, target_path, profile_name, source_bytes, state, *,
     target_hash = _sha256(target_bytes)
 
     if target_hash == source_hash or (compare_json and record is None and _same_preset(target_bytes, source_bytes)):
-        tracked = record and record.get("baseline") and record["source_sha256"] == source_hash and record["target_sha256"] == target_hash
+        tracked = record and record.get("baseline") and record.get("target_baseline") and record["source_sha256"] == source_hash and record["target_sha256"] == target_hash
         action: MirrorAction = "unchanged" if tracked else "adopt"
         return StandardOrcaMirrorPlan(
             profile_name,
@@ -594,9 +687,11 @@ def _plan_target(source_path, target_path, profile_name, source_bytes, state, *,
             "Esiste già un profilo Orca Slicer con lo stesso nome e non è gestito da U1FA",
         )
 
-    def result(action, reason="", merged_json=None, can_import_pa=False, can_keep_local=False, keep=False):
+    def result(action, reason="", merged_json=None, can_import_pa=False, can_keep_local=False,
+               keep=False, source_merged_json=None):
         return StandardOrcaMirrorPlan(profile_name, source_path, target_path, source_hash,
-                                      target_hash, action, reason, merged_json, can_import_pa, can_keep_local, keep)
+                                      target_hash, action, reason, merged_json, can_import_pa, can_keep_local, keep,
+                                      source_merged_json=source_merged_json)
 
     if record.get("profile_name") != profile_name:
         return result("blocked", "Identità del profilo mirror cambiata")
@@ -610,7 +705,10 @@ def _plan_target(source_path, target_path, profile_name, source_bytes, state, *,
             or target.get("filament_settings_id") not in (None, [profile_name])
             or target.get("filament_id", source.get("filament_id")) != source.get("filament_id")):
         return result("blocked", "Identità del profilo OrcaSlicer cambiata")
-    if (not import_pa and record["target_sha256"] == target_hash
+    if compare_json and (target.get("compatible_printers") != source.get("compatible_printers")
+                         or target.get("filament_type") != source.get("filament_type")):
+        return result("blocked", "Compatibilità o materiale del profilo OrcaSlicer cambiati")
+    if (not compare_json and not import_pa and record["target_sha256"] == target_hash
             and record["source_sha256"] == record["target_sha256"]
             and ("filament_printable" not in target or
                  target.get("filament_printable") == source.get("filament_printable"))
@@ -632,12 +730,25 @@ def _plan_target(source_path, target_path, profile_name, source_bytes, state, *,
                 return result("adopt", "Impostazioni locali di OrcaSlicer conservate", keep=True)
             return result("blocked", "Storico del profilo 2.0.14 insufficiente per unire le modifiche",
                           can_import_pa=_has_calibrated_pa(source), can_keep_local=True)
-        merged, conflict = _merge_profile(baseline, source, target, record.get("kept_pa"))
+        merged, conflict = _merge_profile(
+            baseline, source, target, record.get("kept_pa"), protected=compare_json
+        )
         if merged is None:
             return result("blocked", f"Impostazione modificata in entrambi gli slicer: {conflict}",
                           can_import_pa=_has_calibrated_pa(source))
+    if not import_pa and compare_json and _shared_compatible(raw_source, target):
+        source_merged, conflict = _merge_shared(baseline, raw_source, target, merged)
+        if source_merged is None:
+            return result("blocked", f"Impostazione modificata in entrambi gli slicer: {conflict}")
+        if source_merged != raw_source:
+            return result(
+                "update",
+                ("Aggiornamento in entrambi gli slicer" if merged != target else "OrcaSlicer → Snapmaker Orca"),
+                _render_json(merged) if merged != target else None,
+                source_merged_json=_render_json(source_merged),
+            )
     if merged == target:
-        action = "unchanged" if (record["source_sha256"] == source_hash
+        action = "unchanged" if (record.get("target_baseline") and record["source_sha256"] == source_hash
                                  and record["target_sha256"] == target_hash) else "adopt"
         return result(action, "Impostazioni locali di OrcaSlicer conservate")
     if merged == source:
@@ -650,6 +761,12 @@ def verified_spooler_preset(source_dir: Path, target_dir: Path, name: str) -> tu
     """Resolve the current managed user preset without writing or adopting it."""
     plan = plan_standard_orca_mirror(source_dir, target_dir, name)
     path = plan.target_path
+    if plan.account_dir is None and plan.action == "blocked":
+        folder = target_dir.expanduser().resolve()
+        matches = _preset_matches(_preset_catalog(folder), plan.profile_name)
+        users = {candidate for candidate in matches if _is_user_file(folder, candidate)}
+        if plan.suggested_alias or len(users) > 1:
+            raise AmbiguousSpoolerPreset("Ambiguous user preset")
     if (plan.account_dir is None or path.is_symlink() or not path.is_file()
             or not _is_user_file(plan.account_dir, path)):
         raise StandardOrcaMirrorError("No verified user preset")
@@ -664,10 +781,13 @@ def verified_spooler_preset(source_dir: Path, target_dir: Path, name: str) -> tu
             or target.get("filament_settings_id") not in (None, [plan.profile_name])
             or target.get("filament_type") != original.get("filament_type")
             or target.get("compatible_printers") != original.get("compatible_printers")
-            or target.get("filament_id") not in (None, original.get("filament_id"))
-            or _competing_presets(plan.account_dir,
-                                  _preset_matches(_preset_catalog(plan.account_dir), plan.profile_name), path)):
+            # A missing optional Orca ID does not break an otherwise verified
+            # association. A conflicting explicit identifier still blocks it.
+            or target.get("filament_id") not in (None, "", original.get("filament_id"))):
         raise StandardOrcaMirrorError("User preset identity changed")
+    matches = _preset_matches(_preset_catalog(plan.account_dir), plan.profile_name)
+    if _competing_presets(plan.account_dir, matches, path):
+        raise AmbiguousSpoolerPreset("Ambiguous user preset")
     return plan.profile_name, _sha256(data)
 
 
@@ -698,7 +818,8 @@ def _backup_target(target_path: Path) -> Path:
     return backup
 
 
-def _atomic_write(target_path: Path, data: bytes) -> None:
+def _atomic_write(target_path: Path, data: bytes, *, create: bool = False) -> None:
+    mode = None if create or not target_path.exists() else stat.S_IMODE(target_path.stat().st_mode)
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{target_path.name}.u1fa-",
         suffix=".tmp",
@@ -707,22 +828,24 @@ def _atomic_write(target_path: Path, data: bytes) -> None:
     temporary = Path(temporary_name)
     try:
         with os.fdopen(descriptor, "wb") as handle:
+            if mode is not None:
+                os.chmod(temporary, mode)
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, target_path)
-    except Exception:
+        if create:
+            # Linking the fully written temp into place is atomic and exclusive.
+            os.link(temporary, target_path)
+        else:
+            os.replace(temporary, target_path)
+    finally:
         try:
             temporary.unlink()
         except OSError:
             pass
-        raise
 
 
-def _ensure_info_file(target_path: Path) -> None:
-    info_path = target_path.with_suffix(".info")
-    if info_path.exists():
-        return
+def _info_bytes() -> bytes:
     payload = (
         "sync_info = update\n"
         "user_id =\n"
@@ -730,11 +853,7 @@ def _ensure_info_file(target_path: Path) -> None:
         "base_id =\n"
         f"updated_time = {int(time.time())}\n"
     )
-    try:
-        with info_path.open("x", encoding="utf-8") as handle:
-            handle.write(payload)
-    except FileExistsError:
-        pass
+    return payload.encode()
 
 
 def apply_standard_orca_mirror(
@@ -762,72 +881,138 @@ def _apply_mirror(plan: StandardOrcaMirrorPlan) -> StandardOrcaMirrorPlan:
                     or current.original_sha256 != plan.original_sha256):
                 raise StandardOrcaMirrorError("Il catalogo dei preset è cambiato dopo l’anteprima")
     original = plan.original_name or plan.profile_name
-    source_bytes = _target_profile_bytes(_portable_profile_bytes(plan.source_path, original),
+    source_path, target_path = plan.source_path, plan.target_path
+    raw_source = _profile_snapshot(source_path)
+    if raw_source is None or (plan.raw_source_sha256 and _sha256(raw_source) != plan.raw_source_sha256):
+        raise StandardOrcaMirrorError("Il profilo Snapmaker Orca è cambiato dopo l’anteprima")
+    source_bytes = _target_profile_bytes(_portable_profile_bytes(source_path, original, raw=raw_source),
                                         original, plan.profile_name)
-    current_source_hash = _sha256(source_bytes)
-    if current_source_hash != plan.source_sha256:
-        raise StandardOrcaMirrorError(
-            "Il profilo Snapmaker Orca è cambiato dopo l'anteprima"
-        )
+    if _sha256(source_bytes) != plan.source_sha256:
+        raise StandardOrcaMirrorError("Il profilo Snapmaker Orca è cambiato dopo l’anteprima")
 
-    target_dir = plan.target_path.parent
+    raw_target = _profile_snapshot(target_path)
+    if (plan.action == "create" and raw_target is not None
+            or plan.action != "create" and
+            (raw_target is None or _sha256(raw_target) != plan.target_sha256)):
+        raise StandardOrcaMirrorError("Il profilo Orca Slicer è cambiato dopo l’anteprima")
+
+    mpath = _state_path(account)
+    raw_state = _profile_snapshot(mpath)
     state = _load_state(account)
-    key = plan.target_path.name.casefold()
+    key = target_path.name.casefold()
+    previous = state.get(key)
+    if plan.history_sha256 and _history_hash(previous) != plan.history_sha256:
+        raise StandardOrcaMirrorError("Lo storico del profilo è cambiato dopo l’anteprima")
+    if _profile_snapshot(mpath) != raw_state:
+        raise StandardOrcaMirrorError("Lo storico mirror è cambiato durante la lettura")
+    if plan.action == "unchanged":
+        return replace(plan, reason="Mirror Orca Slicer verificato")
 
+    final_source = plan.source_merged_json.encode() if plan.source_merged_json is not None else raw_source
+    final_target = raw_target
     if plan.action == "create":
-        info_path = plan.target_path.with_suffix(".info")
-        if plan.account_dir is not None and (info_path.is_symlink() or info_path.exists()):
-            raise StandardOrcaMirrorError("Metadati .info preesistenti. Creazione bloccata.")
-        target_dir.mkdir(exist_ok=True)
-        try:
-            with plan.target_path.open("xb") as handle:
-                handle.write(source_bytes)
-                handle.flush()
-                os.fsync(handle.fileno())
-        except FileExistsError as exc:
-            raise StandardOrcaMirrorError(
-                "Il profilo destinazione è comparso dopo l'anteprima"
-            ) from exc
-        _ensure_info_file(plan.target_path)
+        final_target = source_bytes
     elif plan.action == "update":
-        if not plan.target_path.is_file() or plan.target_path.is_symlink():
-            raise StandardOrcaMirrorError(
-                "Il profilo destinazione è cambiato dopo l'anteprima"
-            )
-        current_target_hash = _sha256(plan.target_path.read_bytes())
-        if current_target_hash != plan.target_sha256:
-            raise StandardOrcaMirrorError(
-                "Il profilo Orca Slicer è cambiato dopo l'anteprima"
-            )
-        _backup_target(plan.target_path)
-        _atomic_write(plan.target_path, plan.merged_json.encode() if plan.merged_json is not None else source_bytes)
-    elif plan.action in {"adopt", "unchanged"}:
-        if not plan.target_path.is_file() or plan.target_path.is_symlink():
-            raise StandardOrcaMirrorError(
-                "Il profilo destinazione è cambiato dopo l'anteprima"
-            )
-        current_target_hash = _sha256(plan.target_path.read_bytes())
-        if current_target_hash != plan.target_sha256:
-            raise StandardOrcaMirrorError(
-                "Il profilo Orca Slicer è cambiato dopo l'anteprima"
-            )
+        if plan.merged_json is not None:
+            final_target = plan.merged_json.encode()
+        elif plan.source_merged_json is None:
+            final_target = source_bytes
 
-    final_hash = _sha256(plan.target_path.read_bytes())
-    kept_pa = (state.get(key) or {}).get("kept_pa")
-    if plan.keep_local:
-        kept_pa = _pa_settings(json.loads(plan.target_path.read_bytes()))
-    if kept_pa is not None and (kept_pa == _pa_settings(json.loads(source_bytes))
-                                or kept_pa != _pa_settings(json.loads(plan.target_path.read_bytes()))):
-        kept_pa = None
-    state[key] = {
-        "kept_pa": kept_pa,
-        "original_name": plan.original_name or plan.profile_name,
-        "profile_name": plan.profile_name,
-        "source_sha256": current_source_hash,
-        "target_sha256": final_hash,
-        "baseline": source_bytes.decode("utf-8"),
-    }
-    _write_state(account, state)
+    info_path = target_path.with_suffix(".info")
+    raw_info = _profile_snapshot(info_path) if plan.action == "create" else None
+    if plan.action == "create" and plan.account_dir is not None and raw_info is not None:
+        raise StandardOrcaMirrorError("Metadati .info preesistenti. Creazione bloccata.")
+    if plan.action == "create":
+        target_path.parent.mkdir(exist_ok=True)
+
+    mutations = [(path, before, after) for path, before, after in (
+        (source_path, raw_source, final_source), (target_path, raw_target, final_target)
+    ) if before != after]
+    written = []
+    try:
+        # Keep independent originals on both sides. Recheck all involved files
+        # after backups and immediately before each replacement.
+        for path, before, _ in mutations:
+            if before is not None:
+                if _profile_snapshot(path) != before:
+                    raise StandardOrcaMirrorError(f"Preset cambiato dopo l’anteprima: {path.name}")
+                _backup_target(path)
+        expected = {source_path: raw_source, target_path: raw_target, mpath: raw_state}
+        for path, before, after in mutations:
+            _require_current(expected)
+            if before is None:
+                _atomic_write(path, after, create=True)
+            else:
+                _atomic_write(path, after)
+            written.append((path, before, after))
+            expected[path] = after
+        if plan.action == "create" and raw_info is None:
+            info_data = _info_bytes()
+            _atomic_write(info_path, info_data, create=True)
+            written.append((info_path, None, info_data))
+            expected[info_path] = info_data
+
+        _require_current(expected)
+        normalized = _target_profile_bytes(_portable_profile_bytes(source_path, original, raw=final_source),
+                                           original, plan.profile_name)
+        kept_pa = (previous or {}).get("kept_pa")
+        target_data = json.loads(final_target)
+        if plan.keep_local:
+            kept_pa = _pa_settings(target_data)
+        if kept_pa is not None and (kept_pa == _pa_settings(json.loads(normalized))
+                                    or kept_pa != _pa_settings(target_data)):
+            kept_pa = None
+        current_source_hash, final_hash = _sha256(normalized), _sha256(final_target)
+        state[key] = {
+            "kept_pa": kept_pa,
+            "original_name": original,
+            "profile_name": plan.profile_name,
+            "source_sha256": current_source_hash,
+            "target_sha256": final_hash,
+            "baseline": normalized.decode("utf-8"),
+            "target_baseline": final_target.decode("utf-8"),
+        }
+        _require_current(expected)
+        _write_state(account, state)
+    except Exception as exc:
+        failed = []
+        for path, before, after in reversed(written):
+            try:
+                if _profile_snapshot(path) != after:
+                    failed.append(path.name)
+                elif before is None:
+                    path.unlink()
+                else:
+                    _atomic_write(path, before)
+            except (OSError, StandardOrcaMirrorError):
+                failed.append(path.name)
+        if failed:
+            raise StandardOrcaMirrorError(
+                "Mirror interrotto. Ripristino incompleto; verificare i backup: " + ", ".join(failed)
+            ) from exc
+        if isinstance(exc, StandardOrcaMirrorError):
+            raise
+        raise StandardOrcaMirrorError(f"Scrittura mirror annullata: {exc}") from exc
 
     return replace(plan, source_sha256=current_source_hash, target_sha256=final_hash,
-                   action="unchanged", reason="Mirror Orca Slicer verificato")
+                   action="unchanged", reason="Mirror Orca Slicer verificato",
+                   source_merged_json=None, merged_json=None)
+
+
+def _profile_snapshot(path: Path) -> bytes | None:
+    if path.is_symlink() or path.parent.is_symlink():
+        raise StandardOrcaMirrorError(f"File o cartella simbolica: {path.name}")
+    if not path.exists():
+        return None
+    if not path.is_file():
+        raise StandardOrcaMirrorError(f"File non regolare: {path.name}")
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise StandardOrcaMirrorError(f"File non leggibile: {path.name}: {exc}") from exc
+
+
+def _require_current(expected: dict[Path, bytes | None]) -> None:
+    for path, before in expected.items():
+        if _profile_snapshot(path) != before:
+            raise StandardOrcaMirrorError(f"File modificato durante la sincronizzazione: {path.name}")

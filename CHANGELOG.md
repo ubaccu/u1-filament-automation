@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.0.21-RC4 (test)
+
+### Italiano
+
+- Mirror opzionale bidirezionale per i profili U1FA già verificati. Le impostazioni condivise modificate in uno slicer vengono propagate nell’altro; modifiche incompatibili vengono segnalate senza sovrascriverle.
+- Il monitor ricontrolla i profili esistenti anche senza nuove bobine. Firmware e algoritmo di calibrazione invariati.
+- Verifica dei collegamenti Spoolman con esiti distinti per collegamenti corretti, errati, ambigui e non verificabili.
+
+### English
+
+- Optional bidirectional mirroring for verified U1FA profiles. Shared settings edited in one slicer propagate to the other; conflicting edits are reported without being overwritten.
+- The monitor rechecks existing profiles even when there are no new spools. Firmware and the calibration algorithm are unchanged.
+- Spoolman link audit distinguishes correct, incorrect, ambiguous and unverifiable links.
+
 ## 2.0.20
 
 ### Italiano

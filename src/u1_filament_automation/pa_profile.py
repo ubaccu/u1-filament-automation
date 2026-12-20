@@ -199,6 +199,10 @@ def resolve_profile_name(
     )
 
 
+class AmbiguousProfileError(PAProfileError):
+    """More than one local profile matches the requested identity."""
+
+
 def find_profile_path(user_dir: Path, profile_name: str) -> Path:
     user_dir = user_dir.expanduser().resolve()
     wanted_filename = safe_filename(profile_name).casefold()
@@ -236,7 +240,7 @@ def find_profile_path(user_dir: Path, profile_name: str) -> Path:
             "Crearlo prima con sync/watch nella stessa cartella."
         )
     if len(unique) > 1:
-        raise PAProfileError(
+        raise AmbiguousProfileError(
             f"Più JSON Orca corrispondono a {profile_name}: "
             f"{', '.join(path.name for path in sorted(unique))}; nessuna modifica eseguita"
         )

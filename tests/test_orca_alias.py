@@ -142,10 +142,13 @@ class OrcaAliasTest(unittest.TestCase):
 
         for name, (path, content, info) in existing.items():
             plan = plan_standard_orca_mirror(self.source, self.dest, name)
-            self.assertIn(plan.action, {"unchanged", "adopt"})
+            self.assertEqual(plan.action, "update")
             self.assertEqual(plan.target_path, path)
             self.assertFalse(plan.suggested_alias)
             apply_standard_orca_mirror(plan)
+            snap = json.loads((self.source / path.name).read_bytes())
+            self.assertEqual(snap["nozzle_temperature"], ["225"])
+            self.assertEqual(snap["pressure_advance"], self.profile["pressure_advance"])
             self.assertEqual(path.read_bytes(), content)
             self.assertEqual(path.with_suffix(".info").read_bytes(), info)
         self.assertEqual(len(list(self.dest.glob("*.json")) + list((self.dest / "base").glob("*.json"))), 32)
