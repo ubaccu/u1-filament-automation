@@ -19,15 +19,14 @@ Manage real filament spools, generate or safely reuse Snapmaker Orca profiles, o
 
 </div>
 
-## What’s new in 2.0.18
+## What’s new in 2.0.19
 
-**Adaptive PA keeps the selected temperature** across samples, groups and intermediate wipes in chained measurements on 2.2.0.262. Mechanical cleaning stays active and final cooldown runs after the sequence.
+U1FA 2.0.19 enables protected first-time GUI setup on Snapmaker U1 printers running official firmware `2.2.0.262_20261207151246`. Setup works from a stock configuration without PAXX, Bespok3D, an existing APA macro or an existing include.
 
-- Standard OrcaSlicer can display eligible U1 profiles missing their extruder variant again. Sync can repair managed copies while preserving local calibration data.
-- Spoolman reports unreachable services and returns the receipt if you repeat the last successful confirmation in the same session.
-- Physical test on T2 and macOS Intel using the RC3 pair, identical to the stable release. [Changes and validation](CHANGELOG.md).
-
-**U1 2.2.0.262** · Recognized migrations only. First-time setup on a completely stock printer is blocked. [Check requirements](docs/FIRMWARE_COMPATIBILITY.md).
+- SSH preflight checks the build and SHA-256 fingerprints of the components distributed by Snapmaker. Stock firmware and the previously validated custom configuration follow separate paths. Unknown combinations remain blocked.
+- After confirmation, setup creates macro 220 and inserts the missing include before `SAVE_CONFIG`, preserving calibration data. It verifies backups of replaced files and rolls back completed writes if the transaction fails.
+- Recognized 2.0.18 installations remain compatible. The 220 calibrator and macro carry over the 2.0.18 thermal fix and Adaptive PA behavior.
+- RC1 passed a hardware trial on a U1 running firmware 2.2.0.262. The 141 regression tests cover first-time setup, migration and rollback.
 
 ---
 
@@ -131,7 +130,7 @@ Then use **Check printer setup** inside U1FA. The application can first discover
 
 ### Firmware compatibility
 
-- **Snapmaker 2.2.0.262** · GUI migration requires the recognized build and hashes, including the verified custom `print_task_config.py`, a recognized existing macro and a matching include. The RC3 pair needs no writes. Completely stock first-time setup is blocked.
+- **Snapmaker 2.2.0.262** · U1FA 2.0.19 enables protected first-time GUI setup on Snapmaker U1 printers running official firmware `2.2.0.262_20261207151246`. Setup works from a stock configuration without PAXX, Bespok3D, an existing APA macro or an existing include. [Dettagli / Details](docs/FIRMWARE_COMPATIBILITY.md).
 - **Snapmaker 1.5.2 and 2.0.0.205** · Existing protected paths remain available for previously verified configurations.
 - **PAXX 12-21, 12-22 and 12-24** · Each build requires its own version and hash combination. Unknown configurations remain blocked.
 

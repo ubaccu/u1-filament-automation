@@ -8,14 +8,17 @@ Questa guida descrive la configurazione protetta di **U1FA AutoPA Mod** sulla Sn
 - la macro `/home/lava/printer_data/config/adaptive_pa_macro.cfg`;
 - il relativo include in `printer.cfg`, solo quando necessario.
 
-## 2.2.0.262 · U1FA 2.0.18
+## 2.2.0.262 · U1FA 2.0.19
 
-`VERSION=2.2.0` · `FULLVERSION=2.2.0.262_20261207151246` · file `BUILD_VERSION` assente. Solo GUI, con include APA già presente e hash dei componenti verificati, incluso il file personalizzato `print_task_config.py` (SHA-256 `0be5458fd178193db428837ab9ec852787048a3b204dc564a8cc056520d34552`). Altre configurazioni, comprese installazioni pulite, restano bloccate. Non installare personalizzazioni per aggirare il controllo.
+U1FA 2.0.19 abilita dalla GUI la prima installazione protetta sulla Snapmaker U1 con firmware ufficiale `2.2.0.262_20261207151246`. Puoi partire senza PAXX, Bespok3D, macro APA o include preesistenti.
 
-- Calibratore originale e macro 205 precedente riconosciuta → sostituzione di entrambi dopo conferma.
-- RC1 o RC2 con macro 220 → solo calibratore. RC3 con macro 220 → nessuna scrittura.
-- Nessuna modifica a `printer.cfg`, `print_task_config.py`, `purifier.py` o ai file Bespok3D. Sui firmware precedenti l’installer può creare o aggiornare la macro e aggiungere l’include se manca e la macro non risulta caricata.
-- Backup dei file sostituiti accanto agli originali (`.U1FA_BACKUP_…`), verifica SHA-256 e tentativo di rollback in caso di errore. Un file creato viene rimosso durante il rollback solo se corrisponde all’hash previsto.
+- Il controllo SSH verifica build e SHA-256 dei componenti distribuiti da Snapmaker. La configurazione stock e la variante personalizzata già verificata seguono percorsi distinti. Le combinazioni sconosciute restano bloccate.
+- Dopo conferma, l’installer crea la macro 220 e aggiunge l’include mancante prima del blocco `SAVE_CONFIG`, preservandone i dati. Conserva backup verificati dei file sostituiti e ripristina le scritture completate se la transazione fallisce.
+- Le installazioni 2.0.18 già riconosciute restano compatibili. Il calibratore e la macro 220 conservano la correzione termica e il comportamento Adaptive PA della 2.0.18.
+- La RC1 è stata collaudata su una U1 con firmware 2.2.0.262. La suite contiene 141 test di regressione, inclusi prima installazione, migrazioni e rollback.
+
+Hash dell’immagine ufficiale · [SHA-256](FW220_SHA256.md)
+
 
 ## Prima di iniziare
 

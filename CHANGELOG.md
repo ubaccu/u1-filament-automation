@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.0.19
+
+### Italiano
+
+U1FA 2.0.19 abilita dalla GUI la prima installazione protetta sulla Snapmaker U1 con firmware ufficiale `2.2.0.262_20261207151246`. Puoi partire senza PAXX, Bespok3D, macro APA o include preesistenti.
+
+- Il controllo SSH verifica build e SHA-256 dei componenti distribuiti da Snapmaker. La configurazione stock e la variante personalizzata già verificata seguono percorsi distinti. Le combinazioni sconosciute restano bloccate.
+- Dopo conferma, l’installer crea la macro 220 e aggiunge l’include mancante prima del blocco `SAVE_CONFIG`, preservandone i dati. Conserva backup verificati dei file sostituiti e ripristina le scritture completate se la transazione fallisce.
+- Le installazioni 2.0.18 già riconosciute restano compatibili. Il calibratore e la macro 220 conservano la correzione termica e il comportamento Adaptive PA della 2.0.18.
+- La RC1 è stata collaudata su una U1 con firmware 2.2.0.262. La suite contiene 141 test di regressione, inclusi prima installazione, migrazioni e rollback.
+
+Pacchetti per macOS Intel e Apple Silicon, Windows x64 e Linux x86_64, archivio sorgente e SHA256SUMS.
+
+### English
+
+U1FA 2.0.19 enables protected first-time GUI setup on Snapmaker U1 printers running official firmware `2.2.0.262_20261207151246`. Setup works from a stock configuration without PAXX, Bespok3D, an existing APA macro or an existing include.
+
+- SSH preflight checks the build and SHA-256 fingerprints of the components distributed by Snapmaker. Stock firmware and the previously validated custom configuration follow separate paths. Unknown combinations remain blocked.
+- After confirmation, setup creates macro 220 and inserts the missing include before `SAVE_CONFIG`, preserving calibration data. It verifies backups of replaced files and rolls back completed writes if the transaction fails.
+- Recognized 2.0.18 installations remain compatible. The 220 calibrator and macro carry over the 2.0.18 thermal fix and Adaptive PA behavior.
+- RC1 passed a hardware trial on a U1 running firmware 2.2.0.262. The 141 regression tests cover first-time setup, migration and rollback.
+
+Packages for macOS Intel and Apple Silicon, Windows x64 and Linux x86_64, source archive and SHA256SUMS.
+
 ## 2.0.18
 
 ### Italiano
