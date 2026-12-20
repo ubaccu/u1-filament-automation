@@ -646,6 +646,31 @@ def _plan_target(source_path, target_path, profile_name, source_bytes, state, *,
                   json.dumps(merged, ensure_ascii=False, indent=4) + "\n")
 
 
+def verified_spooler_preset(source_dir: Path, target_dir: Path, name: str) -> tuple[str, str]:
+    """Resolve the current managed user preset without writing or adopting it."""
+    plan = plan_standard_orca_mirror(source_dir, target_dir, name)
+    path = plan.target_path
+    if (plan.account_dir is None or path.is_symlink() or not path.is_file()
+            or not _is_user_file(plan.account_dir, path)):
+        raise StandardOrcaMirrorError("No verified user preset")
+    record = _load_state(plan.account_dir).get(path.name.casefold(), {})
+    if record.get("profile_name") != plan.profile_name:
+        raise StandardOrcaMirrorError("Preset is not tracked by the mirror")
+    data = path.read_bytes()
+    target = json.loads(data)
+    original = json.loads(_portable_profile_bytes(plan.source_path, plan.original_name))
+    if (not isinstance(target, dict) or target.get("name") != plan.profile_name
+            or target.get("from") != "User"
+            or target.get("filament_settings_id") not in (None, [plan.profile_name])
+            or target.get("filament_type") != original.get("filament_type")
+            or target.get("compatible_printers") != original.get("compatible_printers")
+            or target.get("filament_id") not in (None, original.get("filament_id"))
+            or _competing_presets(plan.account_dir,
+                                  _preset_matches(_preset_catalog(plan.account_dir), plan.profile_name), path)):
+        raise StandardOrcaMirrorError("User preset identity changed")
+    return plan.profile_name, _sha256(data)
+
+
 def _backup_target(target_path: Path) -> Path:
     metadata = target_path.parent / ".u1fa"
     backups = metadata / "backups"

@@ -13,6 +13,9 @@ from .models import SpoolmanInventory
 from .update import github_ssl_context
 
 
+PRESET_LINK_FIELD = "orca_filament_preset"
+
+
 class ServiceError(RuntimeError):
     pass
 
@@ -105,7 +108,7 @@ class SpoolmanClient:
         version = re.match(r"v?(\d+)\.(\d+)\.", str(info.get("version", "")))
         if not version:
             raise ServiceError("Versione Spoolman sconosciuta")
-        key = "orca_filament_preset"
+        key = PRESET_LINK_FIELD
         fields = self._request("GET", "field/filament")
         field = next((item for item in fields if item.get("key") == key), None)
         if field is None:
@@ -120,7 +123,7 @@ class SpoolmanClient:
         endpoint = f"filament/{filament_id}"
         current = self._request("GET", endpoint)
         extra = current.get("extra") or {}
-        key = "orca_filament_preset"
+        key = PRESET_LINK_FIELD
         value = json.dumps(profile, ensure_ascii=False)
         if extra.get(key) not in (None, "", '""'):
             return "existing"
@@ -129,6 +132,30 @@ class SpoolmanClient:
         if json.loads((saved.get("extra") or {}).get(key, '""')) != profile:
             raise ServiceError(f"Collegamento non confermato per filamento {filament_id}")
         return "linked"
+
+    def supports_preset_link_repair(self) -> bool:
+        info = self._request("GET", "info")
+        version = re.match(r"v?(\d+)\.(\d+)\.", str(info.get("version", "")))
+        if not version or tuple(map(int, version.groups())) < (0, 22):
+            return False
+        return any(field.get("key") == PRESET_LINK_FIELD and field.get("field_type") == "text"
+                   for field in self._request("GET", "field/filament"))
+
+    def replace_preset_link(self, filament_id: int, expected_raw: str, proposed: str) -> str:
+        """Use only the single-key PATCH supported by Spoolman >= 0.22."""
+        endpoint = f"filament/{filament_id}"
+
+        def read():
+            record = self._request("GET", endpoint)
+            if record.get("id") != filament_id:
+                raise ServiceError("Unexpected Spoolman filament ID")
+            return (record.get("extra") or {}).get(PRESET_LINK_FIELD)
+
+        if read() != expected_raw:
+            return "changed"
+        encoded = json.dumps(proposed, ensure_ascii=False)
+        self._request("PATCH", endpoint, {"extra": {PRESET_LINK_FIELD: encoded}})
+        return "verified" if read() == encoded else "unverified"
 
     def create_vendor(self, payload: dict[str, Any]) -> dict[str, Any]:
         return _created_object(self._request("POST", "vendor", payload), "vendor")

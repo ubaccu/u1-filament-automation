@@ -19,8 +19,8 @@ jobs:
       - run: |
           U1FA_ARCH=x86_64 packaging/macos/build_dmg.sh
           cd dist
-          mv U1-Filament-Automation-v2.0.21-rc2-macOS-x86_64.dmg U1FA-2.0.21-rc2-orca-alias-test-Intel.dmg
-          dmg=U1FA-2.0.21-rc2-orca-alias-test-Intel.dmg
+          mv U1-Filament-Automation-v2.0.21-rc3-macOS-x86_64.dmg U1FA-2.0.21-rc3-orca-alias-test-Intel.dmg
+          dmg=U1FA-2.0.21-rc3-orca-alias-test-Intel.dmg
           hdiutil verify "$dmg"
           app="U1 Filament Automation.app/Contents"
           icon=$(plutil -extract CFBundleIconFile raw "$app/Info.plist")
@@ -30,13 +30,13 @@ jobs:
           shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v6
         with:
-          name: U1FA-2.0.21-rc2-orca-alias-test-Intel
+          name: U1FA-2.0.21-rc3-orca-alias-test-Intel
           path: |
             dist/*test-Intel.dmg
             dist/SHA256SUMS.txt
           if-no-files-found: error
       - uses: actions/download-artifact@v7
         with:
-          name: U1FA-2.0.21-rc2-orca-alias-test-Intel
+          name: U1FA-2.0.21-rc3-orca-alias-test-Intel
           path: verified-dmg
       - run: cd verified-dmg && shasum -a 256 -c SHA256SUMS.txt

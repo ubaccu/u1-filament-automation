@@ -90,6 +90,7 @@ from .spoolman import (
     plan_spool_creation,
 )
 from .profile_equivalence import profile_names_equivalent
+from .spooler_repair import LinkRepair, backup_repairs, plan_repairs
 from .sync import _filament_for_spool, base_profile_path, default_system_dir, sync_profiles
 from .update import (
     DEFAULT_GITHUB_REPOSITORY,
@@ -469,6 +470,7 @@ class CalibrationController:
         self._lock = threading.Lock()
         self._creation_lock = threading.Lock()
         self._spooler_link_lock = threading.Lock()
+        self._link_repair_preview: tuple[str, str, Path, dict[int, LinkRepair]] | None = None
         self._setup_lock = threading.Lock()
         self._job = JobSnapshot("idle", "Pronto")
         self.legacy_mac_sync_loaded = _legacy_mac_sync_loaded()
@@ -611,6 +613,56 @@ class CalibrationController:
             apply_standard_orca_mirror(plan)
         except StandardOrcaMirrorError as exc:
             raise GUIError(str(exc)) from exc
+
+    def preview_link_repairs(self) -> tuple[str, dict[int, LinkRepair]]:
+        with self._spooler_link_lock:
+            self._link_repair_preview = None
+            client = self._spoolman_client()
+            source, target = self.real_orca_dir, self.standard_orca_dir
+            if source is None or target is None or not self.standard_orca_mirror_is_enabled():
+                raise GUIError(_tr(self.language(), "Abilita il mirror prima della verifica.",
+                                   "Enable mirroring before checking links."))
+            repairs = plan_repairs(client.inventory(), source, target)
+            if repairs and not client.supports_preset_link_repair():
+                raise GUIError(_tr(self.language(),
+                    "La correzione richiede Spoolman 0.22 o successivo e il campo preset di tipo testo.",
+                    "Repair requires Spoolman 0.22 or later and a text preset field."))
+            ticket = secrets.token_urlsafe(24)
+            self._link_repair_preview = (ticket, client.base_url, target, repairs)
+            return ticket, repairs
+
+    def apply_link_repairs(self, ticket: str, selected: set[int], confirmed: bool):
+        with self._spooler_link_lock:
+            lang = self.language()
+            if not confirmed or not selected:
+                raise GUIError(_tr(lang, "Seleziona almeno un collegamento e conferma.",
+                                   "Select at least one link and confirm."))
+            preview = self._link_repair_preview
+            client = self._spoolman_client()
+            if (not preview or not secrets.compare_digest(ticket, preview[0])
+                    or client.base_url != preview[1] or self.standard_orca_dir != preview[2]
+                    or not selected.issubset(preview[3]) or self.real_orca_dir is None
+                    or not self.standard_orca_mirror_is_enabled()):
+                raise GUIError(_tr(lang, "Anteprima scaduta. Ripeti la verifica.",
+                                   "Preview expired. Check links again."))
+            self._link_repair_preview = None
+            repairs = [preview[3][key] for key in sorted(selected)]
+            if not client.supports_preset_link_repair():
+                raise GUIError(_tr(lang, "Il server non supporta la correzione protetta.",
+                                   "The server does not support protected repairs."))
+            fresh = plan_repairs(client.inventory(), self.real_orca_dir, preview[2])
+            if any(fresh.get(item.filament_id) != item for item in repairs):
+                raise GUIError(_tr(lang, "Preset o collegamenti cambiati. Ripeti la verifica.",
+                                   "Presets or links changed. Check them again."))
+            backup = backup_repairs(self.sandbox_dir / "spooler-link-backups", preview[1], repairs)
+            results = {}
+            for item in repairs:
+                try:
+                    results[item.filament_id] = client.replace_preset_link(
+                        item.filament_id, item.current_raw, item.proposed)
+                except (ServiceError, OSError, ValueError):
+                    results[item.filament_id] = "unverified"
+            return backup, results
 
     def link_spooler_profiles(self, client: SpoolmanClient, inventory: SpoolmanInventory) -> list[str]:
         """Link exact portable U1FA profiles to their unique Spoolman filament."""
@@ -2267,8 +2319,8 @@ def _standard_orca_page(
 </form>"""
 
         if linked:
-            action += f"""<form method="post" action="/standard-orca/link-spooler">
-<input type="hidden" name="token" value="{token}"><input type="hidden" name="enable" value="1">
+            action += f"""<form method="post" action="/standard-orca/check-links">
+<input type="hidden" name="token" value="{token}">
 <button>{_tr(language, 'Verifica tutti i collegamenti', 'Check all filament links')}</button></form>"""
 
     body = f"""<h1>{_tr(language, 'Orca Slicer standard', 'Standard Orca Slicer')}</h1>
@@ -2284,6 +2336,32 @@ def _standard_orca_page(
         body,
         language=language,
     )
+
+
+def _link_repair_page(ticket, repairs, token, language):
+    title = _tr(language, "Verifica tutti i collegamenti", "Check all filament links")
+    if not repairs:
+        body = _tr(language, "Nessuna correzione verificabile.",
+                   "No verified link repairs are available.")
+    else:
+        rows = "".join(
+            f'<li><label><input type="checkbox" style="width:auto" name="repair_{item.filament_id}" value="yes">'
+            f' #{item.filament_id} · {html.escape(item.current)} → '
+            f'<strong>{html.escape(item.proposed)}</strong></label></li>'
+            for item in repairs.values())
+        note = _tr(language, "Per ogni filamento vedi il collegamento attuale e quello proposto.",
+                   "Each filament shows its current and proposed preset link.")
+        confirm = _tr(language, "Confermo la correzione dei collegamenti selezionati",
+                      "I confirm the selected link repairs")
+        button = _tr(language, "Correggi selezionati", "Repair selected")
+        body = f"""<p>{note}</p><form method="post" action="/standard-orca/repair-links">
+<input type="hidden" name="token" value="{token}">
+<input type="hidden" name="ticket" value="{ticket}">
+<ul>{rows}</ul>
+<label><input type="checkbox" style="width:auto" name="confirm" value="yes" required> {confirm}</label>
+<p><button type="submit">{button}</button></p></form>"""
+    return _page(title, f'<h1>{title}</h1>{body}<p><a href="/standard-orca">OrcaSlicer</a></p>',
+                 language=language)
 
 
 def _connections_form(
@@ -2981,6 +3059,33 @@ def _handler(controller: CalibrationController, token: str):
                     self.send_response(303)
                     self.send_header("Location", "/standard-orca")
                     self.end_headers()
+                    return
+                if path in {"/standard-orca/check-links", "/standard-orca/repair-links"}:
+                    try:
+                        if path.endswith("/check-links"):
+                            ticket, repairs = controller.preview_link_repairs()
+                            self._send(_link_repair_page(ticket, repairs, token, language))
+                        else:
+                            selected = {int(key[7:]) for key, value in values.items()
+                                        if key.startswith("repair_") and value == "yes"}
+                            backup, results = controller.apply_link_repairs(
+                                values.get("ticket", ""), selected, values.get("confirm") == "yes")
+                            labels = {
+                                "verified": _tr(language, "aggiornato e verificato", "updated and verified"),
+                                "changed": _tr(language, "valore cambiato, saltato", "value changed, skipped"),
+                                "unverified": _tr(language, "esito non verificato, ripeti il controllo",
+                                                 "result unverified, check links again"),
+                            }
+                            rows = "".join(f"<li>#{key} · {labels[value]}</li>"
+                                           for key, value in results.items())
+                            title = _tr(language, "Risultato della correzione", "Repair result")
+                            self._send(_page(title, f'<h1>{title}</h1><ul>{rows}</ul>'
+                                             f'<p>Backup · <code>{html.escape(str(backup))}</code></p>'
+                                             '<p><a href="/standard-orca">OrcaSlicer</a></p>',
+                                             language=language))
+                    except (ServiceError, OSError, StandardOrcaMirrorError) as exc:
+                        raise GUIError(_tr(language, "Verifica o scrittura Spoolman non riuscita.",
+                                           "Spoolman check or write failed.")) from exc
                     return
                 if path == "/standard-orca/link-spooler":
                     if not controller.standard_orca_mirror_is_enabled():
