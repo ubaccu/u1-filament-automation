@@ -12,7 +12,7 @@ class OrcaAliasTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(tmp.name).resolve()
         self.source = root / "Snapmaker"
         self.dest = root / "OrcaSlicer/user/account/filament"
         self.bundle = self.dest.parent / "_local/spooler"
