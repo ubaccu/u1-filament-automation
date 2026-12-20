@@ -715,7 +715,7 @@ def _apply_mirror(plan: StandardOrcaMirrorPlan) -> StandardOrcaMirrorPlan:
 
     if plan.action == "create":
         info_path = plan.target_path.with_suffix(".info")
-        if info_path.is_symlink() or info_path.exists():
+        if plan.account_dir is not None and (info_path.is_symlink() or info_path.exists()):
             raise StandardOrcaMirrorError("Metadati .info preesistenti. Creazione bloccata.")
         target_dir.mkdir(exist_ok=True)
         try:
