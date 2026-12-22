@@ -1,7 +1,5 @@
 # Documentazione U1FA
 
-Verifica fisica della candidata su T2 e macOS Intel. La migrazione 2.2.0 richiede file e include già riconosciuti. Vedi [Snapmaker U1 2.2.0.262](COMPATIBILITA_FIRMWARE.md).
-
 **Italiano** | [English](README.md)
 
 Usa queste guide per installazione, configurazione stampante, sicurezza firmware e aggiornamenti dell'app.

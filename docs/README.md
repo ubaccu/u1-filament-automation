@@ -1,7 +1,5 @@
 # U1FA Documentation
 
-Physical candidate test on T2 and macOS Intel. Migration on 2.2.0 requires recognized files and an existing include. See [Snapmaker U1 2.2.0.262](FIRMWARE_COMPATIBILITY.md).
-
 [Italiano](README.it.md) | **English**
 
 Use these guides for installation, printer setup, firmware safety and application updates.

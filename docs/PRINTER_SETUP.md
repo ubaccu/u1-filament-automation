@@ -8,14 +8,13 @@ This guide describes the protected setup of **U1FA AutoPA Mod** on the Snapmaker
 - the macro `/home/lava/printer_data/config/adaptive_pa_macro.cfg`;
 - the corresponding include in `printer.cfg`, only when required.
 
-## 2.2.0.262 · U1FA 2.0.19
+## Snapmaker U1 2.2.0.262
 
-U1FA 2.0.19 enables protected first-time GUI setup on Snapmaker U1 printers running official firmware `2.2.0.262_20261207151246`. Setup works from a stock configuration without PAXX, Bespok3D, an existing APA macro or an existing include.
+U1FA enables protected first-time GUI setup on Snapmaker U1 printers running official firmware `2.2.0.262_20261207151246`. Setup works from a stock configuration without PAXX, Bespok3D, an existing APA macro or an existing include.
 
 - SSH preflight checks the build and SHA-256 fingerprints of the components distributed by Snapmaker. Stock firmware and the previously validated custom configuration follow separate paths. Unknown combinations remain blocked.
 - After confirmation, setup creates macro 220 and inserts the missing include before `SAVE_CONFIG`, preserving calibration data. It verifies backups of replaced files and rolls back completed writes if the transaction fails.
 - Recognized 2.0.18 installations remain compatible. The 220 calibrator and macro carry over the 2.0.18 thermal fix and Adaptive PA behavior.
-- RC1 passed a hardware trial on a U1 running firmware 2.2.0.262. The 141 regression tests cover first-time setup, migration and rollback.
 
 Official image fingerprints · [SHA-256](FW220_SHA256.md)
 
