@@ -7,47 +7,32 @@
 **Companion desktop per Snapmaker U1 by Bottega3DLab**  
 Gestisce bobine reali, genera o riutilizza in sicurezza i profili Snapmaker Orca, può sincronizzare i profili verificati in entrambe le direzioni con OrcaSlicer standard, guida la calibrazione Adaptive PA e mantiene gli aggiornamenti dell'app separati dal firmware della stampante.
 
-[![Release v2.0.21](https://img.shields.io/badge/release-v2.0.21-blue)](https://github.com/ubaccu/u1-filament-automation/releases/tag/v2.0.21)
+[![Release v2.0.22](https://img.shields.io/badge/release-v2.0.22-blue)](https://github.com/ubaccu/u1-filament-automation/releases/tag/v2.0.22)
 ![Piattaforme](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-4c8bf5)
 ![Licenza](https://img.shields.io/badge/license-GPL--3.0-blue)
 ![Stato](https://img.shields.io/badge/status-stabile-brightgreen)
 [![Discord](https://img.shields.io/badge/Discord-Entra%20nella%20Community-5865F2?logo=discord&logoColor=white)](https://discord.gg/VVf7ubPdAT)
 
-**[Scarica U1FA 2.0.21](https://github.com/ubaccu/u1-filament-automation/releases/tag/v2.0.21)** · **[Segnala un bug](https://github.com/ubaccu/u1-filament-automation/issues/new/choose)** · **[Documentazione](docs/INSTALLAZIONE_STAMPANTE.md)** · **[English](README.md)**
+**[Scarica U1FA 2.0.22](https://github.com/ubaccu/u1-filament-automation/releases/tag/v2.0.22)** · **[Segnala un bug](https://github.com/ubaccu/u1-filament-automation/issues/new/choose)** · **[Documentazione](docs/INSTALLAZIONE_STAMPANTE.md)** · **[English](README.md)**
 
 <a href="https://www.buymeacoffee.com/riccelliiv9" target="_blank" rel="noopener noreferrer"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="50"></a>
 
 </div>
 
-## Novità della 2.0.21
+## Novità della 2.0.22
 
-- **Mirror bidirezionale opzionale** tra Snapmaker Orca e OrcaSlicer standard. Le modifiche ai parametri condivisi dei profili verificati passano in entrambi i sensi; i conflitti non vengono sovrascritti.
-- **Verifica Spoolman anche senza Spooler.** Il controllo manuale distingue collegamenti corretti, errati, ambigui e non verificabili. Le eventuali correzioni richiedono conferma.
-- **Preset Silk e multicolore per U1 0,4 mm.** La creazione usa una base PLA verificata per la U1, non il preset generico A250/A350. I preset già esistenti non vengono riscritti automaticamente.
-- **Firmware e Adaptive PA invariati.**
+In **Gestisci profili Orca Slicer → Verifica e ripara compatibilità testine** puoi controllare T0–T3 per i preset Snapmaker U1 da 0,4 mm anche con mirror e Spooler disattivati.
 
-**Se aggiorni dalla 2.0.20:** un mirror già attivo ora può propagare anche verso Snapmaker Orca. Chiudi entrambi gli slicer e conserva un backup dei preset prima dell’aggiornamento. Se non vuoi la sincronizzazione bidirezionale, disattiva il mirror. Vedi il [changelog](CHANGELOG.md).
+- Verifica le testine abilitate per ciascuna variante. Una maschera non dichiarata lascia la disponibilità da verificare nello slicer.
+- Chiudi OrcaSlicer, seleziona solo le limitazioni involontarie e conferma l’anteprima. U1FA crea un backup ripristinabile e aggiorna solo Standard quando può preservare High Flow.
 
-## Novità della 2.0.20
-
-Durante la creazione o il mirror verso OrcaSlicer standard, U1FA completa la maschera delle quattro testine nei profili Snapmaker U1 Standard da 0,4 mm idonei. Conserva le maschere esplicite e segnala nuove restrizioni in conflitto con il preset di destinazione. Vedi il [changelog](CHANGELOG.md).
-
-## Novità della 2.0.19
-
-U1FA 2.0.19 abilita dalla GUI la prima installazione protetta sulla Snapmaker U1 con firmware ufficiale `2.2.0.262_20261207151246`. Puoi partire senza PAXX, Bespok3D, macro APA o include preesistenti.
-
-- Il controllo SSH verifica build e SHA-256 dei componenti distribuiti da Snapmaker. La configurazione stock e la variante personalizzata già verificata seguono percorsi distinti. Le combinazioni sconosciute restano bloccate.
-- Dopo conferma, l’installer crea la macro 220 e aggiunge l’include mancante prima del blocco `SAVE_CONFIG`, preservandone i dati. Conserva backup verificati dei file sostituiti e ripristina le scritture completate se la transazione fallisce.
-- Le installazioni 2.0.18 già riconosciute restano compatibili. Il calibratore e la macro 220 conservano la correzione termica e il comportamento Adaptive PA della 2.0.18.
-- La RC1 è stata collaudata su una U1 con firmware 2.2.0.262. La suite contiene 141 test di regressione, inclusi prima installazione, migrazioni e rollback.
-
----
+[Changelog](CHANGELOG.md)
 
 ## Cos'è U1FA?
 
 U1 Filament Automation è un'applicazione desktop community indipendente per **Snapmaker U1**. Collega i dati filamento presenti in **Spoolman** ai profili utente di **Snapmaker Orca**, poi guida la calibrazione **Adaptive Pressure Advance** e salva il risultato validato nel profilo selezionato dopo aver creato un backup.
 
-Il repository pubblico è il canale ufficiale per **distribuzione, documentazione e supporto**. Lo sviluppo viene mantenuto separatamente. Le release pubbliche includono installer per le piattaforme supportate, checksum SHA-256 e un archivio sorgente GPL corrispondente alla stessa versione.
+Il repository pubblico è il canale ufficiale per **distribuzione, documentazione e supporto**. Le release pubbliche includono installer per le piattaforme supportate, checksum SHA-256 e un archivio sorgente GPL corrispondente alla stessa versione.
 
 ## Funzioni principali
 
@@ -113,6 +98,8 @@ chmod +x U1-Filament-Automation-*-Linux-x86_64.AppImage
 
 **Passare da Snapmaker Orca a OrcaSlicer.** In U1FA apri **Gestisci profili Orca Slicer**, verifica la cartella e l’anteprima, poi seleziona **Abilita mirror Orca Slicer**. U1FA copia i profili filamento compatibili del tuo inventario, inclusi i valori ereditati e il modello Adaptive PA salvato. Da quel momento **Crea bobina** prepara il profilo anche in OrcaSlicer. Se usi Spooler, scegli **Collega automaticamente i filamenti a Spooler**. Puoi disattivare il mirror quando vuoi e continuare a usare le copie già trasferite.
 
+**Alias duplicati.** Se il plugin Spooler genera un preset omonimo e blocca il salvataggio o il mirror, disattiva il plugin e riavvia OrcaSlicer. Puoi mantenere Spoolman attivo e verificare manualmente i collegamenti.
+
 Per l'uso normale è consigliata la modalità **Automatico dal profilo filamento**. La modalità manuale avanzata resta disponibile per utenti esperti.
 
 ## Sicurezza progettata nell'app
@@ -143,7 +130,7 @@ Poi usa **Controlla configurazione stampante** dentro U1FA. L'app può prima ril
 
 ### Compatibilità firmware
 
-- **Snapmaker 2.2.0.262** · U1FA 2.0.19 abilita dalla GUI la prima installazione protetta sulla Snapmaker U1 con firmware ufficiale `2.2.0.262_20261207151246`. Puoi partire senza PAXX, Bespok3D, macro APA o include preesistenti. [Dettagli / Details](docs/COMPATIBILITA_FIRMWARE.md).
+- **Snapmaker 2.2.0.262** · U1FA abilita dalla GUI la prima installazione protetta sulla Snapmaker U1 con firmware ufficiale `2.2.0.262_20261207151246`. Puoi partire senza PAXX, Bespok3D, macro APA o include preesistenti. [Dettagli / Details](docs/COMPATIBILITA_FIRMWARE.md).
 - **Snapmaker 1.5.2 e 2.0.0.205** · Restano disponibili i percorsi protetti specifici per le configurazioni già convalidate.
 - **PAXX 12-21, 12-22 e 12-24** · Ogni build richiede la propria combinazione di versione e hash. Le configurazioni sconosciute restano bloccate.
 

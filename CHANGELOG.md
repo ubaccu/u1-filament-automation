@@ -1,14 +1,18 @@
 # Changelog
 
-## Unreleased
+## 2.0.22
 
 ### Italiano
 
-- **Compatibilità con Spooler (plugin di OrcaSlicer standard).** Il plugin può creare preset automatici con lo stesso nome o alias dei preset U1FA. In quel caso OrcaSlicer può bloccare il salvataggio del preset o U1FA può sospenderne il mirror per non sovrascrivere il profilo sbagliato. Se usi il mirror U1FA e riscontri questo conflitto, disattiva il plugin Spooler e riavvia OrcaSlicer. Questo avviso **non riguarda Spoolman**, che può restare attivo; la verifica manuale dei collegamenti in U1FA non richiede Spooler.
+- **Testine U1 da 0,4 mm.** Verifica T0–T3 nei preset OrcaSlicer e nelle basi ereditate, anche senza Spooler.
+- **Riparazione selettiva.** Anteprima, conferma, backup e ripristino. Le correzioni riguardano solo Standard e preservano High Flow e calibrazioni. Le maschere ambigue restano in sola lettura.
+- **Guida aggiornata** per i conflitti di alias con il plugin Spooler.
 
 ### English
 
-- **Compatibility with the Spooler plugin for standard OrcaSlicer.** The plugin can generate presets with the same name or alias as U1FA presets. If they collide, OrcaSlicer may refuse to save a preset, or U1FA may block mirroring to avoid overwriting the wrong profile. If you use U1FA mirroring and encounter this conflict, disable the Spooler plugin and restart OrcaSlicer. This warning **does not apply to Spoolman**, which can stay running; U1FA’s manual link audit does not require Spooler.
+- **U1 0.4 mm printheads.** Review T0–T3 in OrcaSlicer presets and inherited profiles, even without Spooler.
+- **Selective repair.** Preview, confirm, back up and restore. Repairs update Standard only, preserving High Flow and calibrations. Ambiguous masks remain read-only.
+- **Updated guidance** for alias conflicts with the Spooler plugin.
 
 ## 2.0.21
 

@@ -12,12 +12,15 @@ LABELS = {
     "other": ("Altro preset", "Other preset"),
     "unknown": ("Base non verificata", "Unverified parent"),
     "invalid": ("Maschera non valida", "Invalid mask"),
-    "complete": ("Completa", "Complete"),
+    "complete": ("Standard completa", "Standard complete"),
+    "default": ("Maschere non dichiarate · verifica nello slicer", "Masks unspecified · check in your slicer"),
+    "inherited": ("Maschera o variante ereditata", "Inherited mask or variant"),
     "variant": ("Varianti protette", "Protected variants"),
     "restricted": ("Restrizione protetta", "Protected restriction"),
     "missing": ("Mancante", "Missing"),
     "legacy": ("Possibile maschera legacy", "Possible legacy mask"),
     "review": ("Incompleta · verificare intenzione", "Incomplete · check intent"),
+    "pending": ("Verifica prima lo storico del mirror", "Check mirror history first"),
     "parent": ("Base usata da altri preset", "Shared parent"),
 }
 
@@ -33,11 +36,19 @@ def _line(row, en):
         variant = variants[i] if isinstance(variants, list) and variants else "—"
         label = (("mancante", "missing")[en] if mask is None else
                  ("invalida", "invalid")[en] if mask == -1 else str(mask))
+        suffix = ""
+        if variant == heads.HIGH_FLOW:
+            suffix = (" · invariata", " · unchanged")[en]
+        if variant == heads.STANDARD and row.eligible:
+            suffix = " → 15 (● T0 ● T1 ● T2 ● T3)"
+        if mask is None:
+            lines.append(f'{text(variant)} · {("maschera non dichiarata", "mask unspecified")[en]}{suffix}')
+            continue
         dots = []
         for j in range(4):
             dot = "?" if mask in (None, -1) else "●" if mask & (1 << j) else "○"
             dots.append(f'<span class="{"ok" if dot == "●" else "muted"}">{dot} T{j}</span>')
-        lines.append(f'{text(variant)} [{label}] · {" &nbsp; ".join(dots)}')
+        lines.append(f'{text(variant)} [{label}] · {" &nbsp; ".join(dots)}{suffix}')
     return (f'<strong>{escape(row.name)}</strong> · {text(obj.get("filament_type"))} · '
             f'{text(colour)} · {LABELS[row.status][en]}<br>' + "<br>".join(lines))
 
@@ -102,7 +113,7 @@ def render(controller, token, values, language):
     for i, row in enumerate(rows):
         if row.eligible:
             body.append(f'<p><label><input style="width:auto" type="checkbox" name="pick{i}" '
-                        f'value="yes"> {_line(row, en)} → 15 (● T0 ● T1 ● T2 ● T3)</label></p>')
+                        f'value="yes"> {_line(row, en)}</label></p>')
         else:
             locked.append(f"<p>{_line(row, en)}</p>")
     if any(r.eligible for r in rows):

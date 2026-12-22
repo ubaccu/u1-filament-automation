@@ -90,7 +90,7 @@ class HeadTests(unittest.TestCase):
         self.put("double", folder=self.folder / "base")
         self.put("mixed", ["3", "11"], filament_extruder_variant=[h.STANDARD, "Direct Drive High Flow"])
         rows = self.scan()
-        self.assertFalse(any(r.eligible for r in rows))
+        self.assertEqual([r.name for r in rows if r.eligible], ["mixed"])
         mixed = next(r for r in rows if r.name == "mixed")
         self.assertEqual(h.masks(mixed.effective), (3, 11))
         self.assertIn("High Flow", head_ui._line(mixed, False))
@@ -190,7 +190,7 @@ class HeadTests(unittest.TestCase):
         plan = mirror.plan_standard_orca_mirror(self.snap, self.folder, "pair")
         mirror.apply_standard_orca_mirror(plan)
         row, = self.scan()
-        self.assertFalse(row.eligible)
+        self.assertTrue(row.eligible)
         self.assertEqual(h.masks(row.effective), (3, 7))
 
     def test_sibling_account_is_not_selectable(self):
@@ -201,3 +201,55 @@ class HeadTests(unittest.TestCase):
         self.assertIn("second", page)
         self.assertNotIn("pick0", page)
         self.assertEqual(json.loads(p.read_bytes())[h.KEY], ["3"])
+
+    def test_only_standard_changes_in_both_orders_and_restore(self):
+        for i, layout in enumerate(([h.STANDARD, h.HIGH_FLOW], [h.HIGH_FLOW, h.STANDARD])):
+            mask = ["3", 7] if i == 0 else [7, "11"]
+            path = self.put("dual" + str(i), mask, filament_extruder_variant=layout)
+            before = path.read_bytes()
+            row = next(r for r in self.scan() if r.path == path)
+            self.assertTrue(row.eligible)
+            lines = head_ui._line(row, True).split("<br>")
+            self.assertIn("→ 15", lines[1 + layout.index(h.STANDARD)])
+            self.assertNotIn("→", lines[1 + layout.index(h.HIGH_FLOW)])
+            saved = h.repair(self.folder, [row], self.backups, confirmed=True)
+            expected = json.loads(before)
+            expected[h.KEY][layout.index(h.STANDARD)] = "15"
+            self.assertEqual(json.loads(path.read_bytes()), expected)
+            h.restore(self.folder, saved, confirmed=True)
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_undeclared_dual_is_neutral(self):
+        self.put("base", None, filament_extruder_variant=[h.STANDARD, h.HIGH_FLOW])
+        self.put("white", None, inherits="base", filament_extruder_variant=[h.STANDARD, h.HIGH_FLOW])
+        row = next(r for r in self.scan() if r.name == "white")
+        self.assertEqual(row.status, "default")
+        self.assertFalse(row.eligible)
+        self.assertNotIn("? T0", head_ui._line(row, False))
+        with self.assertRaises(ValueError):
+            h.repair(self.folder, [row], self.backups, confirmed=True)
+
+    def test_variant_restriction_conflict_and_invalid_layout(self):
+        layout = [h.STANDARD, h.HIGH_FLOW]
+        self.put("parent", ["3", "15"], filament_extruder_variant=layout)
+        self.put("child", ["7", "15"], inherits="parent", filament_extruder_variant=layout)
+        self.put("one", ["3"], filament_extruder_variant=layout)
+        self.put("bad", ["3", "x"], filament_extruder_variant=layout)
+        self.put("blocked", ["3", "7"], filament_extruder_variant=layout,
+                 filament_extruder_compatibility=["1", "0"])
+        self.assertFalse(any(r.eligible for r in self.scan()))
+
+    def test_inherited_cache_nan_and_mirror_adoption(self):
+        layout = [h.STANDARD, h.HIGH_FLOW]
+        p = self.put("dual", ["3", "7"], inherits="stock", filament_extruder_variant=layout)
+        history = self.folder / ".u1fa/standard-orca-mirror.json"
+        history.parent.mkdir()
+        history.write_text(json.dumps({"profiles": {p.name: {"profile_name": "dual"}}}))
+        def parent(*args):
+            return {"stock": [dict(type="filament", filament_extruder_variant=layout,
+                                   filament_retraction_speed=[float("nan")])]}
+        with patch.object(h, "_system", side_effect=parent):
+            self.assertEqual(self.scan()[0].status, "pending")
+            history.unlink()
+            h.repair(self.folder, self.scan(), self.backups, confirmed=True)
+            self.assertEqual(json.loads(p.read_bytes())[h.KEY], ["15", "7"])

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -15,6 +15,7 @@ from .standard_orca import _APPLY_LOCK, _atomic_write
 
 KEY = "filament_printable"
 STANDARD = "Direct Drive Standard"
+HIGH_FLOW = "Direct Drive High Flow"
 U1 = "Snapmaker U1 (0.4 nozzle)"
 
 
@@ -55,7 +56,8 @@ def masks(profile):
 class Entry:
     path: Path
     raw: bytes
-    effective: dict
+    # Cache NaNs compare unequal across reads. The proof covers all layers.
+    effective: dict = field(compare=False)
     status: str
     proof: str
 
@@ -119,9 +121,39 @@ def _classify(profile, chain):
     values = masks(profile)
     if -1 in values:
         return "invalid"
-    if all(v == 15 for v in values):
-        return "complete"
-    if profile.get("filament_extruder_variant") != [STANDARD]:
+    layout = profile.get("filament_extruder_variant")
+    if layout in ([STANDARD, HIGH_FLOW], [HIGH_FLOW, STANDARD]):
+        if KEY not in profile:
+            return "default"
+        if chain[0].get("filament_extruder_variant") != layout or KEY not in chain[0]:
+            return "inherited"
+        index = layout.index(STANDARD)
+        # Keep the original paired vector. Only project Standard for validation.
+        projected = []
+        for layer in chain:
+            part = dict(layer)
+            if KEY in layer:
+                if layer.get("filament_extruder_variant") != layout:
+                    return "restricted"
+                vector = masks(dict(layer, filament_extruder_variant=layout))
+                if -1 in vector or (layer is not chain[0] and vector[index] != 15):
+                    return "restricted"
+                part[KEY] = [str(vector[index])]
+            if "filament_extruder_variant" in part:
+                variants = part["filament_extruder_variant"]
+                if not isinstance(variants, list) or variants.count(STANDARD) != 1:
+                    return "restricted"
+                for key in ("filament_extruder_compatibility", "filament_self_index"):
+                    val = part.get(key)
+                    if isinstance(val, list) and len(val) == len(variants):
+                        part[key] = [val[variants.index(STANDARD)]]
+                part["filament_extruder_variant"] = [STANDARD]
+            projected.append(part)
+        single = {}
+        for layer in reversed(projected):
+            single.update(layer)
+        return _classify(single, projected)
+    if layout != [STANDARD]:
         return "variant"
     # A child must never bypass a restriction established by a parent.
     for p in chain:
@@ -137,6 +169,8 @@ def _classify(profile, chain):
             return "restricted"
     if any(KEY in p and masks(p) != (15,) for p in chain[1:]):
         return "restricted"
+    if values[0] == 15:
+        return "complete"
     probe = dict(profile, inherits="")
     probe.pop(KEY, None)
     if not complete_standard_u1_printable(probe) or values[0] == 0:
@@ -175,6 +209,16 @@ def audit(folder: Path) -> list[Entry]:
             standard_u1_pla_parent(folder, layers=layers)
         except (ValueError, OSError, OverflowError, struct.error):
             pass
+    # An inherited mirror needs its original target bytes until first adoption.
+    pending = set()
+    history = folder / ".u1fa/standard-orca-mirror.json"
+    if history.exists() or history.is_symlink():
+        try:
+            from .standard_orca import _load_state, StandardOrcaMirrorError
+            pending = {key for key, record in _load_state(folder).items()
+                       if not record.get("inherited_parent_sha256")}
+        except (OSError, ValueError, StandardOrcaMirrorError):
+            pending = {path.name.casefold() for path, _, _ in records}
     system = _system(folder.parents[2] / "system", parents - {stock})
     for name, entries in system.items():
         index[name].extend(entries)
@@ -204,6 +248,8 @@ def audit(folder: Path) -> list[Entry]:
             effective.update(layer)
         if not status:
             status = _classify(effective, chain)
+            if obj.get("inherits") and path.name.casefold() in pending and status in ("legacy", "review", "missing"):
+                status = "pending"
             if name in parents and status in ("legacy", "review", "missing"):
                 status = "parent"
         proof = sha256(json.dumps(chain, sort_keys=True).encode()).hexdigest()
@@ -213,7 +259,13 @@ def audit(folder: Path) -> list[Entry]:
 
 def _fixed(data):
     obj = _parse(data)
-    obj[KEY] = ["15"]
+    layout = obj.get("filament_extruder_variant")
+    if layout in ([STANDARD, HIGH_FLOW], [HIGH_FLOW, STANDARD]):
+        if KEY not in obj or -1 in masks(obj):
+            raise ValueError("ambiguous variant mask")
+        obj[KEY][layout.index(STANDARD)] = "15"
+    else:
+        obj[KEY] = ["15"]
     return (json.dumps(obj, ensure_ascii=False, indent=4, allow_nan=False) + "\n").encode()
 
 

@@ -1,9 +1,9 @@
-name: U1FA 2.0.21
+name: U1FA stable release
 on:
   push:
-    branches: [release/2.0.21]
+    branches: [release/2.0.22]
     paths:
-      - ".github/workflows/publish-2.0.21.yml"
+      - ".github/workflows/publish.yml"
       - "src/**"
       - "tests/**"
       - "packaging/**"
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   source:
-    if: github.ref == 'refs/heads/release/2.0.21'
+    if: github.ref == 'refs/heads/release/2.0.22'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6
@@ -35,7 +35,7 @@ jobs:
             arch: x86_64
           - runner: macos-15
             arch: arm64
-    if: github.ref == 'refs/heads/release/2.0.21'
+    if: github.ref == 'refs/heads/release/2.0.22'
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -58,7 +58,7 @@ jobs:
           bundle="$mountdir/U1 Filament Automation.app"
           app="$bundle/Contents"
           codesign --verify --deep --strict --verbose=2 "$bundle"
-          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = 2.0.21
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = 2.0.22
           U1FA_DESKTOP_SELFTEST=1 "$app/MacOS/U1 Filament Automation"
           icon=$(plutil -extract CFBundleIconFile raw "$app/Info.plist")
           test -s "$app/Resources/$icon"
@@ -70,7 +70,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    if: github.ref == 'refs/heads/release/2.0.21'
+    if: github.ref == 'refs/heads/release/2.0.22'
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v6
@@ -102,7 +102,7 @@ jobs:
           if-no-files-found: error
 
   linux:
-    if: github.ref == 'refs/heads/release/2.0.21'
+    if: github.ref == 'refs/heads/release/2.0.22'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6
@@ -131,7 +131,7 @@ jobs:
 
 
   verify:
-    if: github.ref == 'refs/heads/release/2.0.21'
+    if: github.ref == 'refs/heads/release/2.0.22'
     needs: [source, macos, windows, linux]
     runs-on: ubuntu-22.04
     steps:
@@ -150,7 +150,7 @@ jobs:
           files=(*)
           test "${#files[@]}" = 5
           for suffix in Linux-x86_64.AppImage macOS-arm64.dmg macOS-x86_64.dmg Source.zip Windows-x64-Setup.exe; do
-            test -s "U1-Filament-Automation-v2.0.21-$suffix"
+            test -s "U1-Filament-Automation-v2.0.22-$suffix"
           done
           unzip -tq *Source.zip
           unzip -p *Source.zip '*/SOURCE_RELEASE_INFO.txt' | grep -F "$GITHUB_SHA"
@@ -160,13 +160,13 @@ jobs:
           cat SHA256SUMS.txt
       - uses: actions/upload-artifact@v6
         with:
-          name: Verified-2.0.21
+          name: Verified-2.0.22
           path: release-assets/*
           if-no-files-found: error
 
   publish:
     needs: verify
-    if: github.ref == 'refs/heads/release/2.0.21'
+    if: github.ref == 'refs/heads/release/2.0.22'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -176,15 +176,15 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v7
         with:
-          name: Verified-2.0.21
+          name: Verified-2.0.22
           path: release-assets
       - run: |
           set -euo pipefail
           (cd release-assets && sha256sum -c SHA256SUMS.txt)
-          awk '/^## 2[.]0[.]21$/ {p=1; next} /^## / && p {exit} p' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          awk '/^## 2[.]0[.]22$/ {p=1; next} /^## / && p {exit} p' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           test -s "$RUNNER_TEMP/notes.md"
-          gh release create v2.0.21 release-assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "U1 Filament Automation 2.0.21" --notes-file "$RUNNER_TEMP/notes.md"
-          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" | jq -e '[.[] | select(.tag_name == "v2.0.21")] | if length == 1 then .[0] else error("Expected one draft") end' > "$RUNNER_TEMP/release.json"
+          gh release create v2.0.22 release-assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "U1 Filament Automation 2.0.22" --notes-file "$RUNNER_TEMP/notes.md"
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" | jq -e '[.[] | select(.tag_name == "v2.0.22")] | if length == 1 then .[0] else error("Expected one draft") end' > "$RUNNER_TEMP/release.json"
           python - "$RUNNER_TEMP/release.json" <<'PY_RELEASE'
           import hashlib, json, os, sys
           from pathlib import Path
@@ -196,6 +196,6 @@ jobs:
                       for p in Path("release-assets").iterdir()}
           assert len(expected) == 6 and len(release["assets"]) == 6 and actual == expected
           PY_RELEASE
-          gh release edit v2.0.21 --repo "$GITHUB_REPOSITORY" --draft=false --latest
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v2.0.21
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v2.0.21" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release edit v2.0.22 --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v2.0.22
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v2.0.22" --jq .object.sha)" = "$GITHUB_SHA"
