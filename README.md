@@ -5,19 +5,28 @@
 ### Spoolman → Snapmaker Orca → Adaptive Pressure Advance
 
 **Desktop companion for Snapmaker U1 by Bottega3DLab**  
-Manage real filament spools, generate or safely reuse Snapmaker Orca profiles, optionally maintain a protected mirror in standard Orca Slicer, guide Adaptive PA calibration, and keep application updates separate from printer firmware.
+Manage real filament spools, generate or safely reuse Snapmaker Orca profiles, optionally synchronize verified profiles in both directions with standard OrcaSlicer, guide Adaptive PA calibration, and keep application updates separate from printer firmware.
 
-[![Release](https://img.shields.io/github/v/release/ubaccu/u1-filament-automation?label=release)](https://github.com/ubaccu/u1-filament-automation/releases)
+[![Release v2.0.21](https://img.shields.io/badge/release-v2.0.21-blue)](https://github.com/ubaccu/u1-filament-automation/releases/tag/v2.0.21)
 ![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-4c8bf5)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 ![Status](https://img.shields.io/badge/status-stable-brightgreen)
 [![Discord](https://img.shields.io/badge/Discord-Join%20the%20Community-5865F2?logo=discord&logoColor=white)](https://discord.gg/VVf7ubPdAT)
 
-**[Download U1FA](https://github.com/ubaccu/u1-filament-automation/releases)** · **[Report a bug](https://github.com/ubaccu/u1-filament-automation/issues/new/choose)** · **[Documentation](docs/PRINTER_SETUP.md)** · **[Italiano](README.it.md)**
+**[Download U1FA 2.0.21](https://github.com/ubaccu/u1-filament-automation/releases/tag/v2.0.21)** · **[Report a bug](https://github.com/ubaccu/u1-filament-automation/issues/new/choose)** · **[Documentation](docs/PRINTER_SETUP.md)** · **[Italiano](README.it.md)**
 
 <a href="https://www.buymeacoffee.com/riccelliiv9" target="_blank" rel="noopener noreferrer"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="50"></a>
 
 </div>
+
+## What’s new in 2.0.21
+
+- **Optional bidirectional mirroring** between Snapmaker Orca and standard OrcaSlicer. Changes to shared settings in verified profiles travel both ways; conflicting edits are not overwritten.
+- **Spoolman checks without Spooler.** Manual verification distinguishes correct, incorrect, ambiguous and unverifiable links. Repairs require confirmation.
+- **U1 0.4 mm Silk and multicolor presets.** Preset creation uses a PLA base verified for the U1, not the generic A250/A350 profile. Existing presets are not rewritten automatically.
+- **No firmware or Adaptive PA algorithm changes.**
+
+**Upgrading from 2.0.20:** an already enabled mirror can now propagate changes back to Snapmaker Orca. Close both slicers and back up your presets before upgrading. Disable the mirror if you do not want bidirectional synchronization. See the [changelog](CHANGELOG.md).
 
 ## What’s new in 2.0.20
 
