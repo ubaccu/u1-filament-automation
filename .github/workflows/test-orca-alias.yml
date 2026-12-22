@@ -4,6 +4,7 @@ on:
     branches: [feature/2.0.22-tool-compatibility]
 permissions:
   contents: read
+  actions: read
 jobs:
   tests:
     strategy:
@@ -49,14 +50,29 @@ jobs:
           shasum -a 256 "$dmg" > SHA256SUMS.txt
           shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v6
+        id: intel
         with:
           name: U1FA-2.0.22-rc1-macOS-Intel
           path: |
             dist/U1-Filament-Automation-v2.0.22-rc1-macOS-x86_64.dmg
             dist/SHA256SUMS.txt
           if-no-files-found: error
-      - uses: actions/download-artifact@v7
-        with:
-          name: U1FA-2.0.22-rc1-macOS-Intel
-          path: verified-dmg
-      - run: cd verified-dmg && shasum -a 256 -c SHA256SUMS.txt
+      - name: Verify uploaded ZIP by ID and recheck DMG
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.intel.outputs.artifact-id }}
+          ZIP_SHA: ${{ steps.intel.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          for delay in 2 5 10 20 40; do
+            sleep "$delay"
+            if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > intel.zip; then
+              break
+            fi
+          done
+          echo "${ZIP_SHA#sha256:}  intel.zip" | shasum -a 256 -c -
+          unzip -q intel.zip -d verified-dmg
+          cmp dist/SHA256SUMS.txt verified-dmg/SHA256SUMS.txt
+          cd verified-dmg
+          shasum -a 256 -c SHA256SUMS.txt
+          cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
