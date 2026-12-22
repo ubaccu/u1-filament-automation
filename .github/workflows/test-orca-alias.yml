@@ -1,7 +1,7 @@
-name: U1FA RC6 Silk regression tests and Intel build
+name: U1FA RC1 head compatibility regression tests and Intel build
 on:
   push:
-    branches: [fix/2.0.21-orca-alias]
+    branches: [feature/2.0.22-tool-compatibility]
 permissions:
   contents: read
 jobs:
@@ -35,7 +35,7 @@ jobs:
           set -euo pipefail
           U1FA_ARCH=x86_64 packaging/macos/build_dmg.sh
           cd dist
-          dmg=U1-Filament-Automation-v2.0.21-rc6-macOS-x86_64.dmg
+          dmg=U1-Filament-Automation-v2.0.22-rc1-macOS-x86_64.dmg
           hdiutil verify "$dmg"
           mountdir=$(mktemp -d)
           hdiutil attach -nobrowse -readonly -mountpoint "$mountdir" "$dmg"
@@ -50,13 +50,13 @@ jobs:
           shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v6
         with:
-          name: U1FA-2.0.21-rc6-macOS-Intel
+          name: U1FA-2.0.22-rc1-macOS-Intel
           path: |
-            dist/U1-Filament-Automation-v2.0.21-rc6-macOS-x86_64.dmg
+            dist/U1-Filament-Automation-v2.0.22-rc1-macOS-x86_64.dmg
             dist/SHA256SUMS.txt
           if-no-files-found: error
       - uses: actions/download-artifact@v7
         with:
-          name: U1FA-2.0.21-rc6-macOS-Intel
+          name: U1FA-2.0.22-rc1-macOS-Intel
           path: verified-dmg
       - run: cd verified-dmg && shasum -a 256 -c SHA256SUMS.txt

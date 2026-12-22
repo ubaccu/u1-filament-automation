@@ -16,7 +16,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs
 from urllib.parse import urlsplit
 
-from . import __version__
+from . import __version__, head_ui
 from .calibration_batch import (
     CalibrationBatchError,
     CalibrationBatchItem,
@@ -2348,6 +2348,9 @@ def _standard_orca_page(
 <p><strong>{_tr(language, 'Stato', 'Status')}:</strong> <span class="{status_class}">{status}</span><br>
 <strong>{_tr(language, 'Cartella rilevata', 'Detected folder')}:</strong><br><code>{html.escape(str(target))}</code></p>
 <p class="muted">{_tr(language, 'Snapmaker Orca resta il riferimento per creare i profili e per la calibrazione. Il mirror opzionale sincronizza le impostazioni condivise dei profili U1FA verificati in entrambe le direzioni. I conflitti sullo stesso parametro non vengono sovrascritti.', 'Snapmaker Orca remains the reference for profile creation and calibration. Optional mirroring syncs shared settings for verified U1FA profiles in both directions. Conflicting edits to the same setting are not overwritten.')}</p>
+<form method="post" action="/standard-orca/heads">
+<input type="hidden" name="token" value="{token}">
+<button>{_tr(language, *head_ui.TITLE)}</button></form>
 {details}
 {action}
 <p><a class="button secondary" href="/">{_tr(language, 'Torna alla schermata iniziale', 'Return to home')}</a></p></div>"""
@@ -3060,6 +3063,15 @@ def _handler(controller: CalibrationController, token: str):
                     self.send_response(303)
                     self.send_header("Location", "/updates")
                     self.end_headers()
+                    return
+                if path == "/standard-orca/heads":
+                    try:
+                        body = head_ui.render(controller, token, values, language)
+                    except (OSError, ValueError, TypeError, IndexError) as exc:
+                        raise GUIError(_tr(language,
+                            "Verifica non completata. Controlla selezione, conferma, modifiche esterne e backup prima di riprovare.",
+                            "Check incomplete. Review selection, confirmation, external changes and backups before retrying.")) from exc
+                    self._send(_page(_tr(language, *head_ui.TITLE), body, language=language))
                     return
                 if path == "/standard-orca/enable":
                     if values.get("confirm") != "yes":

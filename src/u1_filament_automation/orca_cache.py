@@ -150,7 +150,7 @@ def _orc_cache_profiles(path, vendor, wanted, *, file_digests=None):
 
 
 
-def standard_u1_pla_parent(account):
+def standard_u1_pla_parent(account, *, layers=None):
     """Prove the exact stock two-variant parent; no arbitrary inherited presets."""
     import json
 
@@ -233,4 +233,6 @@ def standard_u1_pla_parent(account):
             or result.get("filament_is_support") not in (None, [0], ["0"])
             or result.get("filament_extruder_variant") != ["Direct Drive Standard", "Direct Drive High Flow"]):
         raise ValueError("stock Orca parent compatibility changed")
+    if layers is not None:
+        layers.extend(entries[name] for _, name in chain)
     return sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest()
