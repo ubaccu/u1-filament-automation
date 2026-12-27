@@ -16,7 +16,7 @@ from .pa_profile import AmbiguousProfileError, PAProfileError, find_profile_path
 from .sync import safe_filename, default_system_dir
 from .orca_profile import ProfileMaterializationError, flatten_filament_profile, complete_u1_variant, complete_standard_u1_printable
 from .profile_equivalence import profile_names_equivalent
-from .orca_cache import standard_u1_pla_parent
+from .orca_cache import parent_proofs
 
 
 class StandardOrcaMirrorError(RuntimeError):
@@ -171,6 +171,7 @@ def _load_state(target_dir: Path) -> dict[str, dict[str, str]]:
                 "original_name": value.get("original_name", ""),
                 "target_baseline": value.get("target_baseline", ""),
                 "inherited_parent_sha256": value.get("inherited_parent_sha256", ""),
+                "parent_chain_v1": value.get("parent_chain_v1", ""),
             }
     return result
 
@@ -440,6 +441,14 @@ def _render_json(profile) -> str:
     return json.dumps(profile, ensure_ascii=False, indent=4) + "\n"
 
 
+# Independently verified from the official universal macOS DMGs. A historical
+# whole-cache digest alone cannot establish equivalence for unknown builds.
+_STOCK_PARENT_CHAINS = dict.fromkeys((
+    "ff74696284e911f2786b239aff394b6fbc0459a57624dc5ecf9c742c4b44e98f",  # 2.5.4
+    "dd33bf0768daffc30a2d951c66668d5a8196f122c80f43d55ed34b38dfcff371",  # 2.5.5
+), "73ae64728d52d2b85a05ae498a8f672d3e1c5cadc1fa79c4dd846151a6204704")
+
+
 def _verified_inherited_pair(account, record, source, raw_source, target, target_hash, name):
     """Only proven previous pairs using the installed, exact stock PLA base."""
     if (account is None or target.get("from") != "User"
@@ -478,8 +487,14 @@ def _verified_inherited_pair(account, record, source, raw_source, target, target
                 or right.get("inherits") != target.get("inherits")
                 or right.get("filament_extruder_variant") != target.get("filament_extruder_variant")):
             raise ValueError("identità o base del preset OrcaSlicer cambiata")
-    proof = standard_u1_pla_parent(account)
-    if record.get("inherited_parent_sha256") not in (None, "", proof):
+    legacy, proof = parent_proofs(account)
+    previous = record.get("inherited_parent_sha256")
+    saved = record.get("parent_chain_v1", "")
+    if saved != "":
+        if not previous or saved != proof:
+            raise ValueError("base OrcaSlicer modificata; occorre rivalidare la coppia")
+    elif previous not in (None, "", legacy) and (
+            not isinstance(previous, str) or _STOCK_PARENT_CHAINS.get(previous) != proof):
         raise ValueError("base OrcaSlicer aggiornata; occorre rivalidare la coppia")
     return proof, left, right
 
@@ -775,7 +790,8 @@ def _plan_target(source_path, target_path, profile_name, source_bytes, state, *,
             or target.get("from") not in (None, "User")
             or target.get("filament_settings_id") not in (None, [profile_name])):
         return result("blocked", "Identità del profilo OrcaSlicer cambiata")
-    if compare_json and (target.get("inherits") or record.get("inherited_parent_sha256")):
+    if compare_json and (target.get("inherits") or record.get("inherited_parent_sha256")
+                         or record.get("parent_chain_v1")):
         try:
             proof, prior_source, prior_target = _verified_inherited_pair(
                 account_dir, record, source, raw_source, target, target_hash, profile_name
@@ -788,7 +804,8 @@ def _plan_target(source_path, target_path, profile_name, source_bytes, state, *,
                               inherited_parent_sha256=proof)
             incoming, outgoing = _merge_inherited_standard(prior_source, prior_target, raw_source, target)
             if incoming == raw_source and outgoing == target:
-                action = ("unchanged" if (record["source_sha256"] == source_hash and
+                action = ("unchanged" if (record.get("parent_chain_v1") == proof and
+                                          record["source_sha256"] == source_hash and
                                           record["target_sha256"] == target_hash) else "adopt")
                 return result(action, "Verificata la variante Standard; High Flow e PA restano locali",
                               inherited_parent_sha256=proof)
@@ -1011,8 +1028,10 @@ def _apply_mirror(plan: StandardOrcaMirrorPlan) -> StandardOrcaMirrorPlan:
     def require_inherited_parent():
         if plan.inherited_parent_sha256:
             try:
-                if standard_u1_pla_parent(account) != plan.inherited_parent_sha256:
+                legacy, chain = parent_proofs(account)
+                if chain != plan.inherited_parent_sha256:
                     raise ValueError("la compatibilità effettiva è cambiata")
+                return legacy
             except (ValueError, OSError) as exc:
                 raise StandardOrcaMirrorError(f"Base sistema cambiata dopo l’anteprima: {exc}") from exc
 
@@ -1084,9 +1103,9 @@ def _apply_mirror(plan: StandardOrcaMirrorPlan) -> StandardOrcaMirrorPlan:
             "target_sha256": final_hash,
             "baseline": normalized.decode("utf-8"),
             "target_baseline": final_target.decode("utf-8"),
-            "inherited_parent_sha256": plan.inherited_parent_sha256,
+            "inherited_parent_sha256": require_inherited_parent() or "",
+            "parent_chain_v1": plan.inherited_parent_sha256,
         }
-        require_inherited_parent()
         _require_current(expected)
         _write_state(account, state)
     except Exception as exc:

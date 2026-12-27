@@ -167,6 +167,99 @@ class InheritedStandardTests(unittest.TestCase):
         self.assertNotIn("filament_flow_ratio", js(self.target))
 
 
+    def legacy_history(self):
+        self.sync()
+        data = js(self.state)
+        record = data["profiles"][self.target.name.casefold()]
+        record.pop("parent_chain_v1")
+        put(self.state, data)
+        return data, record
+
+    def test_exact_legacy_migration_only_rewrites_state(self):
+        state, old = self.legacy_history()
+        paths = self.source, self.target, self.info
+        before = [p.read_bytes() for p in paths]
+        self.assertEqual(self.plan().action, "adopt")
+        mirror.verified_spooler_preset(self.src, self.dst, self.name)
+        self.assertEqual(js(self.state), state)
+        self.sync()
+        record = js(self.state)["profiles"][self.target.name.casefold()]
+        self.assertEqual(len(record.pop("parent_chain_v1")), 64)
+        self.assertEqual(record, old)
+        self.assertEqual([p.read_bytes() for p in paths], before)
+        self.assertEqual(self.plan().action, "unchanged")
+
+    def test_migration_with_different_cache_requires_matching_chain(self):
+        from unittest.mock import patch
+        state, old = self.legacy_history()
+        chain = mirror.parent_proofs(self.dst)[1]
+        old["inherited_parent_sha256"] = "a" * 64
+        put(self.state, state)
+        self.assertEqual(self.plan().action, "blocked")
+        with self.assertRaises(mirror.StandardOrcaMirrorError):
+            mirror.verified_spooler_preset(self.src, self.dst, self.name)
+        with patch.dict(mirror._STOCK_PARENT_CHAINS, {"a"*64: chain}):
+            self.assertEqual(self.plan().action, "adopt")
+            self.edit(self.parent, pressure_advance=["0.1"])
+            self.assertEqual(self.plan().action, "blocked")
+
+    def test_chain_wins_over_full_cache_match(self):
+        self.sync()
+        data = js(self.state)
+        data["profiles"][self.target.name.casefold()]["parent_chain_v1"] = "0"*64
+        put(self.state, data)
+        self.assertEqual(self.plan().action, "blocked")
+
+    def test_reformat_and_unrelated_edits_do_not_change_chain(self):
+        self.sync()
+        previous = mirror.parent_proofs(self.dst)
+        self.parent.write_text(json.dumps(self.stock, sort_keys=True, indent=4))
+        put(self.vendor / "Other.json", {"name":"Other"})
+        now = mirror.parent_proofs(self.dst)
+        self.assertNotEqual(now[0], previous[0])
+        self.assertEqual(now[1], previous[1])
+        self.assertEqual(self.plan().action, "unchanged")
+        mirror.verified_spooler_preset(self.src, self.dst, self.name)
+
+    def test_overridden_grandparent_change_blocks_pending_write(self):
+        self.sync()
+        self.edit(self.source, nozzle_temperature=["230"])
+        plan = self.plan()
+        self.assertEqual(plan.action, "update")
+        original = self.target.read_bytes()
+        base = self.dst.parents[2] / "system/OrcaFilamentLibrary/filament/fdm_filament_common.json"
+        self.edit(base, nozzle_temperature=["230"])
+        with self.assertRaises(mirror.StandardOrcaMirrorError):
+            mirror.apply_standard_orca_mirror(plan)
+        self.assertEqual(self.target.read_bytes(), original)
+        self.assertEqual(self.plan().action, "blocked")
+
+    def test_orcz_only_selected_entries_affect_chain(self):
+        import shutil
+        shutil.rmtree(self.vendor.parent)
+        opc = self.vendor.parents[1] / "Snapmaker.opc"
+        key = self.parent.stem
+        def preset(name, temp):
+            return (string(name) + string(f"filament/{name}.json") + u32(3)
+                    + struct.pack("<H", 0) + strings("Snapmaker U1 (0.4 nozzle)")
+                    + struct.pack("<H", 1) + strings(*self.layout)
+                    + struct.pack("<H", 2) + strings(temp)
+                    + string("Generic PLA @System") + strings()
+                    + b"".join(string("") for _ in range(4)) + strings())
+        def install(temperature, other):
+            opc.write_bytes(cache([preset(key, temperature), preset("Other", other)],
+                                  keys=("compatible_printers","filament_extruder_variant","nozzle_temperature")))
+        install("215", "220")
+        self.sync()
+        install("215", "230")
+        self.assertEqual(self.plan().action, "unchanged")
+        self.assertEqual(mirror.verified_spooler_preset(self.src, self.dst, self.name)[0], self.name)
+        install("216", "230")
+        self.assertEqual(self.plan().action, "blocked")
+        with self.assertRaises(mirror.StandardOrcaMirrorError):
+            mirror.verified_spooler_preset(self.src, self.dst, self.name)
+
+
 def u64(n):
     return struct.pack("<Q", n)
 
@@ -190,11 +283,11 @@ def entry(name):
             + string("Generic PLA @System") + strings() + b"".join(string("") for _ in range(4)) + strings())
 
 
-def cache(entries):
+def cache(entries, keys=("compatible_printers",)):
     # Orca v2.5.4 PresetCacheFormat.cpp: stamps, option dictionary,
     # VendorMap, process/filament/machine lists, parse errors.
-    headerless = (u32(2) + string("Snapmaker") + string("1.2.3") + strings("compatible_printers")
-                  + u64(1) + struct.pack("<H", 0x4003) + strings("")
+    headerless = (u32(2) + string("Snapmaker") + string("1.2.3") + strings(*keys)
+                  + u64(len(keys)) + struct.pack("<H", 0x4003) * len(keys) + strings("")
                   + u64(1) + strings("Snapmaker", "Snapmaker", "Snapmaker", "1.2.3", "", "")[8:]
                   + u64(0) + strings() + strings()
                   + u32(0) + u32(len(entries)) + b"".join(entries) + u32(0) + strings())

@@ -1,3 +1,4 @@
+import json
 import struct
 from hashlib import sha256
 import zlib
@@ -69,7 +70,7 @@ class _Reader:
         raise ValueError(f"unknown ORCZ option type {typ}")
 
 
-def _orc_cache_profiles(path, vendor, wanted, *, file_digests=None):
+def _orc_cache_profiles(path, vendor, wanted, *, file_digests=None, selected=None):
     if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
         raise ValueError("ORCZ cache not a regular file")
     with path.open("rb") as f:
@@ -116,6 +117,7 @@ def _orc_cache_profiles(path, vendor, wanted, *, file_digests=None):
             name, subpath = r.string(), r.string()
             select = collection == "filament" and name in wanted
             info = {}
+            option_types = {}
             indexes = set()
             for _ in range(r.count("I")):
                 index = r.num("H")
@@ -125,11 +127,11 @@ def _orc_cache_profiles(path, vendor, wanted, *, file_digests=None):
                 value = r.option(types[index], enum_names)
                 if select:
                     info[keys[index]] = value
+                    option_types[keys[index]] = types[index]
             parent = r.string()
             extras = r.strings()  # includes
-            for _ in range(3):  # description, instantiation, setting_id
-                r.string()
-            r.string()  # filament_id
+            r.string()  # description
+            instantiation, setting_id, filament_id = r.string(), r.string(), r.string()
             aliases = r.strings()
             if collection == "filament":
                 if name in seen:
@@ -140,6 +142,10 @@ def _orc_cache_profiles(path, vendor, wanted, *, file_digests=None):
             if select:
                 if not subpath.startswith("filament/") or not subpath.endswith(".json") or extras:
                     raise ValueError("unexpected ORCZ filament location or includes")
+                if selected is not None:
+                    # Use decoded options, not dictionary positions or cache offsets.
+                    selected[name] = (subpath, parent, instantiation, setting_id,
+                                      filament_id, sorted(aliases), option_types, info)
                 # Descriptors are separate from print settings in the binary.
                 out[name] = dict(info, name=name, inherits=parent, type="filament", from_system=True)
     if r.strings() or r.pos != len(body):
@@ -151,8 +157,11 @@ def _orc_cache_profiles(path, vendor, wanted, *, file_digests=None):
 
 
 def standard_u1_pla_parent(account, *, layers=None):
+    return parent_proofs(account, layers=layers)[0]
+
+
+def parent_proofs(account, *, layers=None):
     """Prove the exact stock two-variant parent; no arbitrary inherited presets."""
-    import json
 
     if account.name != "filament" or account.parent.parent.name != "user":
         raise ValueError("invalid Orca account scope")
@@ -190,7 +199,7 @@ def standard_u1_pla_parent(account, *, layers=None):
                     aliases.extend(settings)
                 if any(isinstance(a, str) and a.casefold() in names for a in aliases):
                     raise ValueError("system preset shadowed by user alias")
-    entries, digests = {}, {}
+    entries, digests, selected = {}, {}, {}
     for vendor in dict.fromkeys(vendor for vendor, _ in chain):
         wanted = {name for owner, name in chain if owner == vendor}
         cache = system / (vendor + ".opc")
@@ -198,7 +207,7 @@ def standard_u1_pla_parent(account, *, layers=None):
         if cache.exists() or cache.is_symlink():
             if folder.exists() or folder.is_symlink():
                 raise ValueError("competing Orca vendor cache and directory")
-            entries.update(_orc_cache_profiles(cache, vendor, wanted, file_digests=digests))
+            entries.update(_orc_cache_profiles(cache, vendor, wanted, file_digests=digests, selected=selected))
         else:
             if folder.is_symlink() or (folder / "filament").is_symlink():
                 raise ValueError("symbolic Orca system folder")
@@ -218,6 +227,7 @@ def standard_u1_pla_parent(account, *, layers=None):
                         or info.get("includes")):
                     raise ValueError("unverified Orca system preset")
                 entries[p.stem] = info
+                selected[p.stem] = (p.relative_to(folder).as_posix(), info)
                 digests[f"{vendor}/{p.relative_to(folder).as_posix()}"] = sha256(data).hexdigest()
     result = {}
     for i in reversed(range(len(chain))):
@@ -235,4 +245,9 @@ def standard_u1_pla_parent(account, *, layers=None):
         raise ValueError("stock Orca parent compatibility changed")
     if layers is not None:
         layers.extend(entries[name] for _, name in chain)
-    return sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest()
+    legacy = sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest()
+    # Include every layer, even values currently overridden by a child. ORCZ
+    # uses NaN for unset values, which json.dumps serializes deterministically.
+    payload = [(vendor, name, selected[name]) for vendor, name in chain]
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return legacy, sha256(b"U1FA/parent-chain/v1\0" + canonical).hexdigest()
