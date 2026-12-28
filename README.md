@@ -7,24 +7,23 @@
 **Desktop companion for Snapmaker U1 by Bottega3DLab**  
 Manage real filament spools, generate or safely reuse Snapmaker Orca profiles, optionally synchronize verified profiles in both directions with standard OrcaSlicer, guide Adaptive PA calibration, and keep application updates separate from printer firmware.
 
-[![Release v2.0.22](https://img.shields.io/badge/release-v2.0.22-blue)](https://github.com/ubaccu/u1-filament-automation/releases/tag/v2.0.22)
+[![Release v2.0.23](https://img.shields.io/badge/release-v2.0.23-blue)](https://github.com/ubaccu/u1-filament-automation/releases/tag/v2.0.23)
 ![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-4c8bf5)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 ![Status](https://img.shields.io/badge/status-stable-brightgreen)
 [![Discord](https://img.shields.io/badge/Discord-Join%20the%20Community-5865F2?logo=discord&logoColor=white)](https://discord.gg/VVf7ubPdAT)
 
-**[Download U1FA 2.0.22](https://github.com/ubaccu/u1-filament-automation/releases/tag/v2.0.22)** · **[Report a bug](https://github.com/ubaccu/u1-filament-automation/issues/new/choose)** · **[Documentation](docs/PRINTER_SETUP.md)** · **[Italiano](README.it.md)**
+**[Download U1FA 2.0.23](https://github.com/ubaccu/u1-filament-automation/releases/tag/v2.0.23)** · **[Report a bug](https://github.com/ubaccu/u1-filament-automation/issues/new/choose)** · **[Documentation](docs/PRINTER_SETUP.md)** · **[Italiano](README.it.md)**
 
 <a href="https://www.buymeacoffee.com/riccelliiv9" target="_blank" rel="noopener noreferrer"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="50"></a>
 
 </div>
 
-## What’s new in 2.0.22
+## What’s new in 2.0.23
 
-Open **Manage Orca Slicer profiles → Check and repair printhead compatibility** to review T0–T3 on Snapmaker U1 0.4 mm presets, even with mirroring and Spooler disabled.
+**OrcaSlicer 2.5.5.** Mirroring now checks the individual parent profiles used by inherited U1 0.4 mm PLA presets. Updates to unrelated materials no longer interrupt sync when U1FA can verify that the parents are unchanged.
 
-- Check each variant separately. If a mask is unspecified, confirm head availability in the slicer.
-- Close OrcaSlicer, select only unintended limits and confirm the preview. U1FA saves a restorable backup and updates Standard only when it can preserve High Flow.
+**Spoolman links.** Open **Manage Orca Slicer profiles** to access **Check all filament links** directly. Automatic linking for the Spooler plugin now lives under **Advanced options**. Your existing preference is preserved.
 
 [Changelog](CHANGELOG.md)
 
@@ -96,11 +95,18 @@ chmod +x U1-Filament-Automation-*-Linux-x86_64.AppImage
 7. In a multi-spool queue, U1FA waits for the printer to return to idle before the next calibration. It stops if the printer does not become idle or a preset or transfer fails. If the calibration was saved but the mirror failed, retry the PA transfer from the result page without printing again.
 8. The optional mirror syncs shared settings for verified U1FA profiles between Snapmaker Orca and standard OrcaSlicer. Different edits to the same setting are reported as conflicts without overwriting them. Snapmaker Orca remains the reference for profile creation and calibration.
 
-**Moving from Snapmaker Orca to OrcaSlicer.** In U1FA, open **Manage Orca Slicer profiles**, check the folder and preview, then select **Enable Orca Slicer mirror**. U1FA copies compatible filament profiles from your inventory, including inherited settings and saved Adaptive PA models. Creating a spool then prepares its profile in OrcaSlicer too. If you use Spooler, select **Automatically link filaments to Spooler**. You can disable the mirror later and keep using the transferred copies.
+**Moving from Snapmaker Orca to OrcaSlicer.** In U1FA, open **Manage Orca Slicer profiles**, check the folder and preview, then select **Enable Orca Slicer mirror**. U1FA copies compatible filament profiles from your inventory, including inherited settings and saved Adaptive PA models. Creating a spool then prepares its profile in OrcaSlicer too. If you use Spooler, select **Advanced options → Automatically link filaments to Spooler**. You can disable the mirror later and keep using the transferred copies.
 
 **Duplicate aliases.** If the Spooler plugin generates a conflicting preset and blocks saving or mirroring, disable the plugin and restart OrcaSlicer. You can keep Spoolman running and check links manually.
 
 For normal use, choose **Automatic from filament profile**. Advanced manual mode remains available for experienced users.
+
+### Printhead compatibility
+
+Open **Manage Orca Slicer profiles → Check and repair printhead compatibility** to review T0–T3 on Snapmaker U1 0.4 mm presets, even with mirroring and Spooler disabled.
+
+- Check each variant separately. If a mask is unspecified, confirm head availability in the slicer.
+- Close OrcaSlicer, select only unintended limits and confirm the preview. U1FA saves a restorable backup and updates Standard only when it can preserve High Flow.
 
 ## Safety by design
 

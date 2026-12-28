@@ -238,6 +238,25 @@ class SpoolerRepairTests(unittest.TestCase):
             self.assertNotIn(f'name="repair_{key}"', html)
         self.assertEqual(self.writes, [])
 
+    def test_advanced_spooler_options_are_collapsed_and_manual_check_stays_visible(self):
+        set_standard_orca_mirror_enabled(self.dest, True)
+        for enabled in (False, True):
+            set_spooler_linking(self.dest, self.client.base_url, enabled)
+            for lang, title, active in (("it", "Opzioni avanzate", "Collegamento automatico attivo"),
+                                        ("en", "Advanced options", "Automatic linking enabled")):
+                page = gui._standard_orca_page(self.controller, "csrf", language=lang)
+                visible, rest = page.split('<details id="spooler-options">')
+                advanced, footer = rest.split("</details>", 1)
+                self.assertIn('action="/standard-orca/check-links"', visible)
+                self.assertIn("<summary>" + title, advanced)
+                self.assertEqual(active in advanced, enabled)
+                self.assertNotIn("/standard-orca/link-spooler", visible + footer)
+                self.assertIn('action="/standard-orca/link-spooler"', advanced)
+                self.assertIn(f'name="enable" value="{int(not enabled)}"', advanced)
+                self.assertIn('name="token" value="csrf"', advanced)
+                self.assertEqual(spooler_linking_enabled(self.dest, self.client.base_url), enabled)
+                self.assertFalse(self.writes)
+
     def test_manual_audit_is_visible_and_read_only_with_automatic_linking_off_and_on(self):
         set_standard_orca_mirror_enabled(self.dest, True)
         server = gui.ThreadingHTTPServer(("127.0.0.1", 0), gui._handler(self.controller, "csrf"))

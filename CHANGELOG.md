@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.23
+
+### Italiano
+
+- **OrcaSlicer 2.5.5.** Il mirror e la verifica dei collegamenti Spoolman riconoscono le basi PLA U1 da 0,4 mm rimaste identiche dopo l’aggiornamento delle librerie. Lo storico 2.0.22 viene migrato automaticamente quando verificabile. Le modifiche alle basi restano bloccate.
+- **Interfaccia.** Il collegamento automatico a Spooler passa in **Opzioni avanzate**. La verifica manuale resta visibile e le preferenze esistenti vengono conservate.
+
+### English
+
+- **OrcaSlicer 2.5.5.** Mirroring and Spoolman link checks recognize unchanged U1 0.4 mm PLA parent profiles after library updates. U1FA migrates verifiable 2.0.22 history automatically and blocks sync if a parent changes.
+- **Interface.** Automatic Spooler linking moves to **Advanced options**. Manual link checks stay visible and existing preferences are preserved.
+
 ## 2.0.22
 
 ### Italiano

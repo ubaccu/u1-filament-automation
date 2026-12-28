@@ -2327,8 +2327,8 @@ def _standard_orca_page(
     if enabled:
         # Manual read-only audit is useful with or without automatic Spooler links.
         audit_note = _tr(language,
-                         "La verifica manuale non attiva Spooler e non modifica i collegamenti.",
-                         "The manual check does not enable Spooler or change any links.")
+                         "La verifica legge i collegamenti in Spoolman. Ogni correzione richiede conferma.",
+                         "This check reads your Spoolman links. Repairs require confirmation.")
         action += f"""<form method="post" action="/standard-orca/check-links">
 <input type="hidden" name="token" value="{token}">
 <button type="submit">{_tr(language, 'Verifica tutti i collegamenti', 'Check all filament links')}</button>
@@ -2337,11 +2337,19 @@ def _standard_orca_page(
         linked = spooler_linking_enabled(target, controller.spoolman_url or "")
         label = (_tr(language, "Disattiva collegamento automatico Spooler", "Disable automatic Spooler links")
                  if linked else _tr(language, "Collega automaticamente i filamenti a Spooler", "Automatically link filaments to Spooler"))
-        action += f"""<form method="post" action="/standard-orca/link-spooler">
+        advanced = _tr(language, "Opzioni avanzate", "Advanced options")
+        if linked:
+            advanced += _tr(language, " · Collegamento automatico attivo", " · Automatic linking enabled")
+        hint = _tr(language,
+                   "Solo per chi usa il plugin Spooler di OrcaSlicer. U1FA può compilare i collegamenti mancanti in Spoolman. Il plugin si gestisce in OrcaSlicer.",
+                   "For users of the OrcaSlicer Spooler plugin. U1FA can fill in missing links in Spoolman. Manage the plugin in OrcaSlicer.")
+        action += f"""<details id="spooler-options"><summary>{advanced}</summary>
+<p class="muted">{hint}</p>
+<form method="post" action="/standard-orca/link-spooler">
 <input type="hidden" name="enable" value="{0 if linked else 1}">
 <input type="hidden" name="token" value="{token}">
 <button type="submit">{label}</button>
-</form>"""
+</form></details>"""
 
     body = f"""<h1>{_tr(language, 'Orca Slicer standard', 'Standard Orca Slicer')}</h1>
 <div class="card">{error_box}
